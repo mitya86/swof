@@ -44,7 +44,7 @@ Career on the start screen keeps a squad and its coach from match to match. Its 
 - One active user-controlled player, or two with two people on Home, with goalkeeper control limited to held-ball distribution.
 - Possession, dribbling, loose ball movement, kicking, and simple tackling.
 - Goal detection.
-- Kick-ins, corners and goal clearances awarded against the team that last touched the ball, resuming automatically. The taker is placed on the spot and opponents are moved back 5 m; the match clock stops while the ball is out.
+- Kick-ins, corners and goal clearances awarded against the team that last touched the ball, resuming automatically. The taker is placed on the spot and opponents are moved back 5 m; a kick-in straight into a goal does not count; the match clock stops while the ball is out.
 - Start, pause, and full-time menus, plus a career mode that keeps a squad and coach between launches.
 
 ## Simulation And Rendering
