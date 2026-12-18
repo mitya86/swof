@@ -12,7 +12,7 @@ This repository starts a clean .NET 5v5 futsal engine inspired by one-button arc
 
 ## Current Controls
 
-- Arrow keys, WASD, D-pad, left stick, or drag on the left half of the screen: move the active outfield player. When the goalkeeper holds the ball, aim distribution without moving the keeper; after four seconds the other team gets an indirect free kick.
+- Arrow keys, WASD, D-pad, left stick, or drag on the left half of the screen: move the active outfield player. When the goalkeeper holds the ball, aim distribution without moving the keeper (he does not aim at his own goal line); after four seconds the other team gets an indirect free kick.
 - Space, gamepad A, or tap the right half of the screen: tap for a targeted pass, hold beyond the tap window to shoot, or tackle when out of possession.
 - Direction immediately after shot contact: bend sideways, drive forward, or loft backward relative to the shot.
 - `--two-players` at launch: two people play Home. With two gamepads the second person has the second one and the first the keyboard, touch or the first gamepad; with one gamepad the second person has it. A pass hands its receiver to the other person.

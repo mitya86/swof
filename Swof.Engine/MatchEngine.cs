@@ -764,7 +764,12 @@ public sealed class MatchEngine
             // freely selected runner. Directional input only aims a held-ball release.
             if (IsHoldingBallInHands(player) && move.LengthSquared() > 0.0001f)
             {
+                var aimed = player.Facing;
                 player.Facing = Azimuth.FromVector(move).Quantized(8);
+                if (FacesOwnGoalLine(player))
+                {
+                    player.Facing = aimed;
+                }
             }
 
             player.Velocity = Vector2.Zero;
@@ -961,6 +966,7 @@ public sealed class MatchEngine
     {
         return State.Players
             .Where(player => player.Team == goalkeeper.Team && player.Role == PlayerRole.Outfield)
+            .Where(player => !IsHeadingIntoGoalOf(goalkeeper.Team, goalkeeper.Position, player.Position - goalkeeper.Position))
             .OrderBy(player => Vector2.DistanceSquared(player.Position, goalkeeper.Position))
             .ThenBy(player => player.Id)
             .FirstOrDefault();
@@ -1451,6 +1457,9 @@ public sealed class MatchEngine
             .Where(player => player.Id != passer.Id
                 && player.Team == passer.Team
                 && player.Role == PlayerRole.Outfield)
+            // A goalkeeper does not throw to a team-mate with his own goal behind that team-mate.
+            .Where(player => !passer.IsGoalkeeper
+                || !IsHeadingIntoGoalOf(passer.Team, passer.Position, player.Position - passer.Position))
             .Select(player =>
             {
                 var offset = player.Position - passer.Position;
@@ -1615,7 +1624,7 @@ public sealed class MatchEngine
             {
                 // He leaves the ball to his team-mates, unless it is on its way into his own goal:
                 // an indirect free kick costs less than a goal.
-                if (!IsHeadingIntoGoalOf(goalkeeper.Team))
+                if (!IsHeadingIntoGoalOf(goalkeeper.Team, State.Ball.Position, State.Ball.Velocity))
                 {
                     continue;
                 }
@@ -1632,17 +1641,16 @@ public sealed class MatchEngine
     }
 
     // ponytail: ignores that the ball slows down, so one that would stop short still counts as heading in.
-    private bool IsHeadingIntoGoalOf(TeamSide team)
+    private bool IsHeadingIntoGoalOf(TeamSide team, Vector2 from, Vector2 direction)
     {
         var goalX = team == TeamSide.Home ? State.Field.Left : State.Field.Right;
-        var ball = State.Ball;
-        if (ball.Velocity.X * goalX <= 0f)
+        if (direction.X * goalX <= 0f)
         {
             return false;
         }
 
         // A fast ball may have crossed the line in the very tick it reached him, so it counts from either side of it.
-        var crossing = ball.Position.Y + ball.Velocity.Y * (goalX - ball.Position.X) / ball.Velocity.X;
+        var crossing = from.Y + direction.Y * (goalX - from.X) / direction.X;
         return crossing >= State.Field.GoalTop && crossing <= State.Field.GoalBottom;
     }
 
@@ -1680,6 +1688,12 @@ public sealed class MatchEngine
 
         goalkeeper.Velocity = Vector2.Zero;
         goalkeeper.DribbleStepDistance = 0f;
+        if (FacesOwnGoalLine(goalkeeper))
+        {
+            // He faces the ball, so one that had got behind him leaves him aiming at his own goal.
+            goalkeeper.Facing = FacingForTeam(goalkeeper.Team);
+        }
+
         State.Ball.PossessorId = goalkeeper.Id;
         State.Ball.ControlKind = BallControlKind.GoalkeeperHands;
         HoldBallInGoalkeeperHands(goalkeeper);
@@ -2610,6 +2624,11 @@ public sealed class MatchEngine
             AccelerationPerTick = tuning.GoalkeeperAccelerationPerTick,
             FrictionPerTick = tuning.PlayerFrictionPerTick
         };
+    }
+
+    private static bool FacesOwnGoalLine(PlayerState player)
+    {
+        return Vector2.Dot(player.Facing.ToUnitVector(), FacingForTeam(player.Team).ToUnitVector()) < -0.01f;
     }
 
     private bool IsHoldingBallInHands(PlayerState player)
