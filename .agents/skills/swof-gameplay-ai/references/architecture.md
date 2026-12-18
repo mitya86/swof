@@ -23,7 +23,7 @@ Read this reference before changing SWOF AI, tactics, control assignment, or mul
 - Two people can play Home at one machine (`MatchEngine.CreateDefault(userCount: 2)`, `--two-players` in `Swof.Game`). `MatchState.UserPlayerIds` holds each person's player, always two different ones; `LeadUser` is the person on or nearest the ball, and `ActivePlayerId` is that person's player, so the computer's pressing and team shape, which read `ActivePlayerId`, follow the lead and know nothing of the other person.
   - Assignment is made in one place, `MatchEngine.GiveControl`: a player somebody already has stays theirs and that person leads; otherwise the next person gets the player. It covers passes, loose balls, restarts and the goalkeeper. A pass hands over as the ball is kicked, not when it arrives, so the receiver can be steered to the ball.
   - When the other team has the ball only the worst placed person is moved, to the best placed outfielder nobody has, and nobody is moved while one of them is about as well placed or while that person holds the button.
-  - When a pass gives a person a new player, a button they were already holding does nothing until it is let go.
+  - Whenever a person gets another player (`MatchEngine.MoveUser`, with one person or two), a button they were already holding does nothing until it is let go.
   - `MatchEngine.CreateControlFrame(inputs, computers)` binds each person's input to their player and is called once a tick; the frames it returns replay the match.
 - Defensive handoff selects a deterministic nearby goal-side outfielder. AI teammates then cover and mark while the human slot remains reserved.
 

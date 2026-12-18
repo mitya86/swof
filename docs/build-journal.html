@@ -91,6 +91,39 @@ td.num, th.num { text-align: right; }
     <!-- NEW-ENTRIES-HERE -->
     <article class="entry">
       <header>
+        <div class="meta"><span class="label">18 Dec 2026</span><span class="tag">Controls</span><span class="label">pull request 67</span></div>
+        <h3>A held button stays with the player you pressed it for</h3>
+      </header>
+      <div class="part-block">
+        <p class="label">What was fixed</p>
+        <ul>
+          <li>Hold the button to shoot, lose the ball, and the game gives you another player. He used to slide at once, because the held button looked like a new press. Now it does nothing for him until you let go and press again.</li>
+          <li>The same goes when a team-mate wins a loose ball, when your goalkeeper catches it, and when he has thrown it. It works the same with one person and with two.</li>
+        </ul>
+      </div>
+      <div class="part-block decision">
+        <p class="label">Decisions</p>
+        <ul>
+          <li>The two-person game already had this rule for passes. It now sits in the one place every change of player goes through, and the special case is gone.</li>
+          <li>While the button is down you still keep the player you have, as before.</li>
+        </ul>
+      </div>
+      <div class="part-block">
+        <p class="label">Measured</p>
+        <ul>
+          <li>The 10 own goals left after the goalkeeper fix came from this too. In the same 200 matches with the controls worked at random, none of 5,153 throws now ends in his own net.</li>
+          <li>100 computer matches are identical to before.</li>
+        </ul>
+      </div>
+      <div class="part-block">
+        <p class="label">Not exercised</p>
+        <ul>
+          <li>Nobody has played it, and this one changes how the game feels: to slide with your new player you now have to press again.</li>
+        </ul>
+      </div>
+    </article>
+    <article class="entry">
+      <header>
         <div class="meta"><span class="label">18 Dec 2026</span><span class="tag">Goalkeeper</span><span class="label">pull request 66</span></div>
         <h3>Your goalkeeper no longer throws the ball into his own net</h3>
       </header>

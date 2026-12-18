@@ -44,7 +44,7 @@ public sealed class MatchEngine
     private bool _aftertouchHeightApplied;
     private TeamSide? _shotTeamWhileActionHeld;
     private int? _shotActionPlayerId;
-    // Per person: whether the button is down, and whether it was down when a pass gave them its receiver.
+    // Per person: whether the button is down, and whether it has been since before they got the player they have now.
     private readonly bool[] _userButtonDown;
     private readonly bool[] _userButtonIgnored;
     private int _goalkeeperPossessionTicks;
@@ -1339,12 +1339,6 @@ public sealed class MatchEngine
             TransferUserControlToOutfielder(target);
         }
 
-        if (_passReceiverChangedHands)
-        {
-            // That person may be holding the button for the player they had. It must not be a slide by this one.
-            _userButtonIgnored[State.LeadUser] = _userButtonDown[State.LeadUser];
-        }
-
         ReleaseBall(player, direction, Tuning.PassSpeedPerTick, lift, Tuning.PassCollectionCooldownTicks, enableAftertouch: false);
         State.AddFeedback(
             GameplayFeedbackType.PassContact,
@@ -1445,7 +1439,7 @@ public sealed class MatchEngine
             .FirstOrDefault();
         if (nextPlayer is not null)
         {
-            State.SetUserPlayer(State.UserOf(goalkeeper.Id)!.Value, nextPlayer.Id);
+            MoveUser(State.UserOf(goalkeeper.Id)!.Value, nextPlayer.Id);
         }
     }
 
@@ -2061,6 +2055,7 @@ public sealed class MatchEngine
 
         // Not while the button is down: a tackle being wound up stays with the player winding it.
         var movable = Enumerable.Range(0, State.UserPlayerIds.Count)
+            .Where(user => !_userButtonDown[user])
             .Where(user => !(_playerActionStates.TryGetValue(State.UserPlayerIds[user], out var action) && action.PreviousActionDown))
             .ToArray();
         if (movable.Length > 0)
@@ -2130,8 +2125,8 @@ public sealed class MatchEngine
     private int NextUser => (State.LeadUser + 1) % State.UserPlayerIds.Count;
 
     /// <summary>
-    /// Every change of control goes through here. A player some person already has stays theirs, so two people
-    /// never share one; otherwise the given person leaves their player for this one. Either way they now lead.
+    /// Gives a person this player. A player some person already has stays theirs, so two people never share one;
+    /// otherwise the given person leaves their player for this one. Either way they now lead.
     /// </summary>
     private void GiveControl(PlayerState player, int user)
     {
@@ -2143,8 +2138,18 @@ public sealed class MatchEngine
 
         _playerActionStates.Remove(State.UserPlayerIds[user]);
         _playerActionStates.Remove(player.Id);
-        State.SetUserPlayer(user, player.Id);
+        MoveUser(user, player.Id);
         State.LeadUser = user;
+    }
+
+    /// <summary>
+    /// Every change of control goes through here. A button the person is holding was pressed for the player they
+    /// leave, so it does nothing for this one until it is let go: no slide and no kick they did not ask for.
+    /// </summary>
+    private void MoveUser(int user, int playerId)
+    {
+        State.SetUserPlayer(user, playerId);
+        _userButtonIgnored[user] = _userButtonDown[user];
     }
 
     private void ResolveGoalkeeperZone(PlayerState goalkeeper)
