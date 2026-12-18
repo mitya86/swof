@@ -87,7 +87,7 @@ Always on, whatever the mode: the white ring on the player with the ball, the ye
 
 All text is built in code; there is no table of strings to translate.
 
-- **HUD**: fouls, `HOME`, score, `AWAY`, fouls; the clock; the active player's number and name.
+- **HUD**: fouls, `HOME`, score, `AWAY`, fouls; the clock; the active player's number and name. In a career Home's outfielders carry the squad's names, as the name tags do (`MatchFlow.Lineup`, characters the font lacks already replaced); the shirt number belongs to the slot, not the player.
 - **Banner**: `HALF-TIME`, `GOAL`, `KICKOFF` (before the first kickoff and when a kickoff is lost to the count), `KICK-IN`, `CORNER`, `FREE KICK`, `INDIRECT FREE KICK`, `PENALTY`, `10 M KICK`, `GOAL CLEARANCE`, with ` - HOME` or ` - AWAY`, and in front `FOUR SECONDS` when the count ran out or `BACK-PASS` when a goalkeeper played a ball he may not.
 - **Menus** (from `Swof.Engine/MatchFlow.cs`): heading `SWOF`, `Career`, `Paused`, or `Full time   Home 2 - 1 Away`; items `Play`, `Career`, `Leave`, `Difficulty: normal`, `Resume`, `Tactic: high press` (and `half court`, `push up`, with ` (on)`), `Leave match`, `New match`.
 - **Career screen** (`MatchFlow.Lines`, added 17 Dec 2026), centred between the heading and the items: `Fixo: Dani   Left ala: Caio   Right ala: Fabio   Pivo: Ari`, `Coach's tactic: high press`, `Matches: 1   Last result: Home 2 - 1 Away`. When the file is refused or cannot be saved, a sentence saying so and the file's path. The engine replaces characters the font lacks with `?`.
@@ -106,8 +106,6 @@ All text is built in code; there is no table of strings to translate.
 ## 9. What the snapshot knows that nothing draws
 
 Officials, the period, each player's futsal role, the last event's place and its sentence (for example "Free kick to Home."), and the strength of each feedback event.
-
-The career's players have names, but a match still calls Home's players Mara, Rook, Vale and Tavi: the names are not passed to the engine.
 
 ## 10. Oddities to settle during the rework
 

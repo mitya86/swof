@@ -88,6 +88,13 @@ public sealed class MatchFlow
     /// <summary>The career being played, or null outside one.</summary>
     public Career? Career { get; private set; }
 
+    /// <summary>
+    /// The career's players in the slots they take in the next match, named as a host can draw them, or null outside a
+    /// career. The career keeps the names as its file spells them.
+    /// </summary>
+    public IReadOnlyList<SquadPlayer>? Lineup =>
+        Career is null ? null : [.. Career.Lineup().Select(player => player with { Name = Drawable(player.Name) })];
+
     /// <summary>The item the stick is on.</summary>
     public int Cursor { get; private set; }
 
@@ -313,9 +320,9 @@ public sealed class MatchFlow
 
     private IEnumerable<string> CareerLines()
     {
-        if (Career is not null)
+        if (Career is not null && Lineup is { } lineup)
         {
-            yield return string.Join("   ", Career.Lineup().Select((player, slot) => $"{SlotNames[slot]}: {player.Name}"));
+            yield return string.Join("   ", lineup.Select((player, slot) => $"{SlotNames[slot]}: {player.Name}"));
             yield return $"Coach's tactic: {Career.Coach.UsualTactic.Name}";
             yield return Career.LastResult is { } last
                 ? $"Matches: {Career.MatchesPlayed}   Last result: Home {last.Scored} - {last.Conceded} Away"

@@ -30,7 +30,7 @@ For repeatable presentation captures, the MonoGame host also accepts
 `--feedback=dry|connected|arcade` and `--demo-action=pass|shot`. These launch-only
 options play one deterministic input sequence and do not alter normal controls.
 
-Career on the start screen keeps a squad and its coach from match to match. Its screen shows the squad in the coach's slots, his tactic and the last result, and offers Play and Leave; at each full time the squad develops and the career is saved. The file is `SWOF/career.json` in the user's application data folder (`~/Library/Application Support` on macOS, `~/.local/share` on Linux, `%LOCALAPPDATA%` on Windows). `--career=<path>` plays the career in another file. A file the game cannot read as a career is refused with a message and left as it is.
+Career on the start screen keeps a squad and its coach from match to match. Its screen shows the squad in the coach's slots, his tactic and the last result, and offers Play and Leave; in the match they carry their own names; at each full time the squad develops and the career is saved. The file is `SWOF/career.json` in the user's application data folder (`~/Library/Application Support` on macOS, `~/.local/share` on Linux, `%LOCALAPPDATA%` on Windows). `--career=<path>` plays the career in another file. A file the game cannot read as a career is refused with a message and left as it is.
 
 ## MVP Behaviors
 

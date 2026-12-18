@@ -66,7 +66,7 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
         var level = _flow.Difficulty;
         var outfield = level.Squad(MatchEngine.DefaultSquad, TeamSide.Away).ToArray();
         var career = _flow.Career;
-        var lineup = career?.Lineup();
+        var lineup = _flow.Lineup;
         for (var slot = 0; slot < (lineup?.Count ?? 0); slot++)
         {
             outfield[slot] = lineup![slot].Attributes;
@@ -77,7 +77,8 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
             outfieldAttributes: outfield,
             seed: Environment.TickCount,
             startWithKickoff: true,
-            userCount: _inputBuffers.Length);
+            userCount: _inputBuffers.Length,
+            homeNames: lineup?.Select(player => player.Name).ToArray());
         if (_demoAction != MatchDemoAction.None)
         {
             // The demos press on a fixed schedule, which the wait before the kickoff would swallow.

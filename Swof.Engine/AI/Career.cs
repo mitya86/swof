@@ -23,8 +23,9 @@ public sealed class Career
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { KeepConstructorValues } }
     };
 
+    // None is a name the default match gives somebody else on the court, the goalkeeper Ivo among them.
     private static readonly string[] Names =
-        ["Ari", "Bento", "Caio", "Dani", "Edu", "Fabio", "Gil", "Hugo", "Ivo", "Joao", "Kiko", "Leo", "Max", "Nuno", "Rui", "Teo"];
+        ["Ari", "Bento", "Caio", "Dani", "Edu", "Fabio", "Gil", "Hugo", "Igor", "Joao", "Kiko", "Leo", "Max", "Nuno", "Rui", "Teo"];
 
     private Career(int seed, int matchesPlayed, IReadOnlyList<SquadPlayer> squad, CoachModel coach, CareerResult? lastResult = null)
     {
