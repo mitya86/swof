@@ -196,6 +196,8 @@ var tests = new (string Name, Action Test)[]
     ("with two people a pass hands its receiver to the other one", PassHandsReceiverToTheOtherPerson),
     ("a person who already had the receiver keeps the stick", PersonWhoHadTheReceiverKeepsTheStick),
     ("a button held through a relay is not a slide by the receiver", ButtonHeldThroughRelayIsNotASlide),
+    ("a button held when control moves by itself waits to be let go, with one person", () => HeldButtonWaitsWhenControlMoves(people: 1)),
+    ("a button held when control moves by itself waits to be let go, with two people", () => HeldButtonWaitsWhenControlMoves(people: 2)),
     ("two people never share a player at a restart", TwoPeopleNeverShareAPlayerAtARestart),
     ("the goalkeeper's person gets an outfielder back", GoalkeepersPersonGetsAnOutfielderBack),
     ("half-time takes a person off the goalkeeper", HalfTimeTakesAPersonOffTheGoalkeeper),
@@ -3442,6 +3444,97 @@ static void ButtonHeldThroughRelayIsNotASlide()
         Step(passing: false, holding: false);
         Step(passing: false, holding: true);
         Assert(receiver.IsSliding, $"A fresh press should reach the receiver {receiverId}.");
+    }
+}
+
+static void HeldButtonWaitsWhenControlMoves(int people)
+{
+    foreach (var way in new[] { "ball lost", "loose ball won", "goalkeeper catches", "goalkeeper throws" })
+    {
+        var engine = MatchEngine.CreateDefault(opponentMovementEnabled: false, userCount: people);
+        var state = engine.State;
+        var nobodyElse = new ComputerPlayerController([]);
+        PlayerState Player(int id) => state.Players.Single(player => player.Id == id);
+        void Step(bool held) => engine.StepTick(engine.CreateControlFrame(
+            [.. Enumerable.Repeat(new PlayerInput(Vector2.Zero, ActionDown: held), people)], nobodyElse));
+
+        // Everyone out of the way but 9 in the middle, with nobody playing him.
+        foreach (var other in state.Players.Where(player => !player.IsGoalkeeper && player.Id != 9))
+        {
+            other.Position = new Vector2(other.Team == TeamSide.Home ? -6f : 15f, other.Id * 2f - 12f + (other.Id > 3 ? 4f : 0f));
+        }
+
+        Player(9).Position = new Vector2(-1f, 0f);
+        GivePossession(engine, Player(1));
+        if (way == "goalkeeper throws")
+        {
+            ClearPossession(engine);
+            state.Ball.Position = Player(7).Position + new Vector2(0.5f, 0f);
+            Step(held: false);
+            Assert(state.UserOf(7) is not null, "Test setup: a person should have the goalkeeper.");
+        }
+
+        var before = state.UserPlayerIds.ToArray();
+        // Short of a kick, except for the goalkeeper, whose throw is what moves control.
+        for (var tick = 0; tick < (way == "goalkeeper throws" ? engine.Tuning.TapPassMaxTicks + 1 : 2); tick++)
+        {
+            Step(held: true);
+        }
+
+        if (way != "goalkeeper throws")
+        {
+            ClearPossession(engine);
+            state.Ball.Position = way switch
+            {
+                "ball lost" => Player(10).Position = new Vector2(2f, 0f),
+                "loose ball won" => Player(9).Position,
+                _ => Player(7).Position + new Vector2(0.5f, 0f)
+            };
+            state.Ball.Height = 0f;
+            Step(held: true);
+        }
+
+        var what = $"{way}, {people} playing";
+        var moved = Player(state.UserPlayerIds.Single(id => !before.Contains(id)));
+        Assert(
+            way switch
+            {
+                "ball lost" => moved.Id == 9 && Player(10).HasPossession,
+                "loose ball won" => moved.Id == 9 && moved.HasPossession,
+                "goalkeeper catches" => moved.Id == 7 && moved.HasPossession,
+                _ => !moved.IsGoalkeeper && !state.Ball.IsPossessed
+            },
+            $"Test setup, {what}: control went to {moved.Id} and the ball to {state.Ball.PossessorId}.");
+        var hadBall = moved.HasPossession;
+        for (var tick = 0; tick < engine.Tuning.TapPassMaxTicks + 5; tick++)
+        {
+            Step(held: true);
+            Assert(!moved.IsSliding, $"{what}: {moved.Id} slid for a button pressed for another player.");
+            Assert(moved.HasPossession == hadBall, $"{what}: {moved.Id} kicked for a button pressed for another player.");
+        }
+
+        if (way == "ball lost")
+        {
+            // Someone else is now better placed, but control does not move while the button is down.
+            var (carrier, spot) = (Player(10), Player(10).Position);
+            carrier.Position = Player(3).Position + new Vector2(2f, 0f);
+            state.Ball.Position = carrier.Position + carrier.Facing.ToUnitVector() * engine.Tuning.DribbleLeadDistance;
+            Step(held: true);
+            Assert(state.UserOf(3) is null, $"{what}: control moved while the button was held.");
+            carrier.Position = spot;
+            state.Ball.Position = carrier.Position + carrier.Facing.ToUnitVector() * engine.Tuning.DribbleLeadDistance;
+        }
+
+        // Letting go of it is not a tap either, and the next press is his.
+        Step(held: false);
+        Assert(moved.HasPossession == hadBall, $"{what}: {moved.Id} passed when the button was let go.");
+        Assert(state.UserOf(moved.Id) is not null, $"{what}: {moved.Id} should still be a person's.");
+        for (var tick = 0; tick < (hadBall ? engine.Tuning.TapPassMaxTicks + 1 : 1); tick++)
+        {
+            Step(held: true);
+        }
+
+        Assert(hadBall ? !moved.HasPossession : moved.IsSliding, $"{what}: a fresh press should reach {moved.Id}.");
     }
 }
 
