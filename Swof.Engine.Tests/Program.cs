@@ -21,6 +21,11 @@ var tests = new (string Name, Action Test)[]
     ("user aims but cannot move goalkeeper during distribution", UserAimsButCannotMoveGoalkeeperDuringDistribution),
     ("computer goalkeeper selects a defender and distributes without stealing team control", ComputerGoalkeeperSelectsDefenderAndDistributes),
     ("match with no user team treats both goalkeepers alike", MatchWithNoUserTeamTreatsBothGoalkeepersAlike),
+    ("goalkeeper holding the ball four seconds gives an indirect free kick", GoalkeeperHoldingFourSecondsGivesIndirectFreeKick),
+    ("computer goalkeeper releases the ball inside the count", ComputerGoalkeeperReleasesInsideTheCount),
+    ("goalkeeper may not play the ball again before an opponent touches it", GoalkeeperMayNotPlayBallAgainBeforeOpponentTouches),
+    ("indirect free kick straight into the goal does not count", IndirectFreeKickStraightIntoGoalDoesNotCount),
+    ("a computer taker passes an indirect free kick", ComputerTakerPassesIndirectFreeKick),
     ("pressed carrier in its own half does not carry toward its own goal", PressedCarrierInOwnHalfDoesNotCarryTowardOwnGoal),
     ("computer carrier turns a quarter at a time", ComputerCarrierTurnsAQuarterAtATime),
     ("wide players offer ahead of the ball", WidePlayersOfferAheadOfBall),
@@ -805,6 +810,218 @@ static void MatchWithNoUserTeamTreatsBothGoalkeepersAlike()
         Assert(engine.State.Ball.PossessorId is null, $"The {team} keeper should distribute after the computer delay.");
         Assert(engine.State.ActivePlayerId == 0, "Nobody should be the active player.");
     }
+}
+
+static void GoalkeeperHoldingFourSecondsGivesIndirectFreeKick()
+{
+    var engine = MatchEngine.CreateDefault();
+    var state = engine.State;
+    var goalkeeper = CatchBallWithHomeGoalkeeper(engine);
+    StepMany(engine, PlayerInput.Empty, engine.Tuning.GoalkeeperUserDistributionTimeoutTicks - 1);
+    Assert(goalkeeper.HasPossession && !state.IsBallOutOfPlay, "A person's goalkeeper may hold the ball for four seconds.");
+
+    engine.StepTick(PlayerInput.Empty);
+    var taker = state.Players.Single(player => player.HasPossession);
+    Assert(
+        state.LastEvent is { Type: MatchEventType.FourSeconds, Restart: RestartKind.IndirectFreeKick, Team: TeamSide.Away },
+        $"Holding it longer should give Away an indirect free kick, got {state.LastEvent}.");
+    Assert(taker.Team == TeamSide.Away && !taker.IsGoalkeeper, "An Away outfielder should take it.");
+    var spot = state.LastEvent.Position;
+    Assert(
+        state.Field.ContainsInPenaltyArea(TeamSide.Home, spot - new Vector2(0.01f, 0f))
+            && !state.Field.ContainsInPenaltyArea(TeamSide.Home, spot + new Vector2(0.01f, 0f)),
+        $"It is taken from the line of the penalty area, not {spot}.");
+
+    // The taker dawdles too: the kick changes sides but stays indirect.
+    StepMany(engine, PlayerInput.Empty, engine.Tuning.RestartDelayTicks + engine.Tuning.RestartProtectionTicks);
+    Assert(
+        state.LastEvent is { Type: MatchEventType.FourSeconds, Restart: RestartKind.IndirectFreeKick, Team: TeamSide.Home },
+        $"An indirect free kick not taken in time should become the other team's, got {state.LastEvent}.");
+}
+
+static void ComputerGoalkeeperReleasesInsideTheCount()
+{
+    foreach (var team in new[] { TeamSide.Home, TeamSide.Away })
+    {
+        var engine = MatchEngine.CreateDefault(userControlledTeam: null);
+        var goalkeeper = CatchOwnTeamsBall(engine, team);
+        var held = 0;
+        for (; goalkeeper.HasPossession && held <= engine.Tuning.GoalkeeperUserDistributionTimeoutTicks; held++)
+        {
+            engine.StepTick(PlayerControlFrame.Empty);
+        }
+
+        Assert(
+            held < engine.Tuning.GoalkeeperUserDistributionTimeoutTicks && !engine.State.IsBallOutOfPlay,
+            $"The {team} computer goalkeeper should release the ball inside four seconds, held {held} ticks.");
+    }
+}
+
+static void GoalkeeperMayNotPlayBallAgainBeforeOpponentTouches()
+{
+    var acrossGoal = (From: new Vector2(0f, 3f), Velocity: new Vector2(0f, -6f));
+    var atGoal = (From: new Vector2(6f, 0f), Velocity: new Vector2(-6f, 0f));
+    foreach (var team in new[] { TeamSide.Home, TeamSide.Away })
+    {
+        // A ball past him is left to his team-mates.
+        var (engine, goalkeeper) = ReleasedThenPlayedBack(team, acrossGoal.From, acrossGoal.Velocity, touchedBy: team);
+        Assert(
+            !goalkeeper.HasPossession && !engine.State.IsBallOutOfPlay,
+            $"The {team} goalkeeper should leave a team-mate's ball he may not play.");
+
+        // One on its way into his own goal he stops, and pays for it, also when a single tick takes it over the line.
+        var other = team == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+        foreach (var speed in new[] { 1f, 3f })
+        {
+            (engine, goalkeeper) = ReleasedThenPlayedBack(team, atGoal.From, atGoal.Velocity * speed, touchedBy: team);
+            var stopped = engine.State.LastEvent;
+            Assert(
+                stopped is { Type: MatchEventType.GoalkeeperBackPass, Restart: RestartKind.IndirectFreeKick } && stopped.Team == other,
+                $"The {team} goalkeeper stopping a back-pass at {speed}x should give {other} an indirect free kick, got {stopped}.");
+            Assert(engine.State.HomeScore == 0 && engine.State.AwayScore == 0, "The back-pass should not be a goal.");
+        }
+
+        // Once an opponent has touched the ball he may catch either.
+        foreach (var (from, velocity) in new[] { acrossGoal, atGoal })
+        {
+            (engine, goalkeeper) = ReleasedThenPlayedBack(team, from, velocity, touchedBy: other);
+            Assert(
+                goalkeeper.HasPossession && !engine.State.IsBallOutOfPlay,
+                $"The {team} goalkeeper may catch the ball after {other} touched it.");
+        }
+    }
+
+    // The goalkeeper throws the ball out, and it comes back to him last touched by the given team.
+    static (MatchEngine Engine, PlayerState Goalkeeper) ReleasedThenPlayedBack(
+        TeamSide team, Vector2 from, Vector2 velocity, TeamSide touchedBy)
+    {
+        var engine = MatchEngine.CreateDefault(userControlledTeam: null);
+        var state = engine.State;
+        var goalkeeper = CatchOwnTeamsBall(engine, team);
+        for (var tick = 0; tick < 100 && goalkeeper.HasPossession; tick++)
+        {
+            engine.StepTick(PlayerControlFrame.Empty);
+        }
+
+        foreach (var outfielder in state.Players.Where(player => !player.IsGoalkeeper))
+        {
+            outfielder.Position = new Vector2(0f, outfielder.Id - 5f);
+        }
+
+        // Keep the ball away from everyone until he may physically touch it again.
+        for (var tick = 0; tick < 30; tick++)
+        {
+            ClearPossession(engine);
+            state.Ball.Position = new Vector2(0f, -8f);
+            engine.StepTick(PlayerControlFrame.Empty);
+        }
+
+        ClearPossession(engine);
+        state.LastTouchTeam = touchedBy;
+        // In the middle of his goal, so that a ball straight at him is also straight at the goal.
+        goalkeeper.Position = goalkeeper.Position with { Y = 0f };
+        var side = team == TeamSide.Home ? 1f : -1f;
+        state.Ball.Position = goalkeeper.Position + from * side;
+        state.Ball.Velocity = velocity * side;
+        state.Ball.Height = 0f;
+        engine.StepTick(PlayerControlFrame.Empty);
+        return (engine, goalkeeper);
+    }
+}
+
+static void IndirectFreeKickStraightIntoGoalDoesNotCount()
+{
+    foreach (var touched in new[] { false, true })
+    {
+        var engine = MatchEngine.CreateDefault();
+        var state = engine.State;
+        CatchBallWithHomeGoalkeeper(engine);
+        var taker = GiveAwayIndirectFreeKick(engine);
+        // Nobody in the way: this is about the rule, not the save.
+        foreach (var other in state.Players.Where(player => player.Id != taker.Id))
+        {
+            other.Position = new Vector2(10f, other.Id - 5f);
+        }
+
+        StepMany(engine, PlayerInput.Empty, engine.Tuning.RestartDelayTicks + 1);
+        for (var tick = 0; tick < 60 && taker.HasPossession; tick++)
+        {
+            engine.StepTick(new PlayerControlFrame(new Dictionary<int, PlayerInput>
+            {
+                [taker.Id] = new(new Vector2(-1f, 0f), ActionDown: true),
+            }));
+        }
+
+        Assert(!taker.HasPossession, "The taker should have shot.");
+        if (touched)
+        {
+            // A team-mate takes the ball, and it goes in off him.
+            var mate = state.Players.First(player => player.Team == TeamSide.Away && !player.IsGoalkeeper && player.Id != taker.Id);
+            var velocity = state.Ball.Velocity;
+            GivePossession(engine, mate);
+            engine.StepTick(PlayerInput.Empty);
+            ClearPossession(engine);
+            state.Ball.Position = new Vector2(state.Field.Left + 1f, 0f);
+            state.Ball.Velocity = velocity;
+        }
+
+        for (var tick = 0; tick < 120 && !state.IsBallOutOfPlay; tick++)
+        {
+            foreach (var goalkeeper in state.Players.Where(player => player.IsGoalkeeper))
+            {
+                goalkeeper.Position = new Vector2(10f, 8f);
+            }
+
+            engine.StepTick(PlayerInput.Empty);
+        }
+
+        var expected = touched ? MatchEventType.GoalScored : MatchEventType.GoalLineOut;
+        Assert(
+            state.LastEvent.Type == expected && state.AwayScore == (touched ? 1 : 0),
+            $"Touched by a team-mate first: {touched}. Expected {expected}, got {state.LastEvent}.");
+        Assert(touched || state.LastEvent.Restart == RestartKind.GoalClearance, "Straight in is the defending team's clearance.");
+    }
+}
+
+static void ComputerTakerPassesIndirectFreeKick()
+{
+    // In front of the goal with an open line, where a direct free kick would be shot.
+    var engine = MatchEngine.CreateDefault();
+    CatchBallWithHomeGoalkeeper(engine);
+    GiveAwayIndirectFreeKick(engine);
+    foreach (var other in engine.State.Players.Where(player => player.Team == TeamSide.Home && !player.IsGoalkeeper))
+    {
+        other.Position = new Vector2(5f, other.Id - 5f);
+    }
+
+    var (shots, passes) = PlayRestartToTheKick(engine);
+    Assert(shots == 0 && passes == 1, $"An indirect free kick is passed, got {shots} shots and {passes} passes.");
+}
+
+// Home's goalkeeper has the ball and nobody releases it: the count runs out. Returns Away's taker.
+static PlayerState GiveAwayIndirectFreeKick(MatchEngine engine)
+{
+    var state = engine.State;
+    var goalkeeper = state.Players.Single(player => player.Team == TeamSide.Home && player.IsGoalkeeper);
+    while (!state.IsBallOutOfPlay)
+    {
+        Assert(goalkeeper.HasPossession, "Test setup: the goalkeeper should still hold the ball.");
+        engine.StepTick(PlayerInput.Empty);
+    }
+
+    Assert(state.LastEvent.Restart == RestartKind.IndirectFreeKick, $"Test setup: expected an indirect free kick, got {state.LastEvent}.");
+    return state.Players.Single(player => player.HasPossession);
+}
+
+static PlayerState CatchOwnTeamsBall(MatchEngine engine, TeamSide team)
+{
+    var goalkeeper = engine.State.Players.Single(player => player.Team == team && player.IsGoalkeeper);
+    ClearPossession(engine);
+    engine.State.Ball.Position = goalkeeper.Position + new Vector2(team == TeamSide.Home ? 0.5f : -0.5f, 0f);
+    engine.State.Ball.Height = 0f;
+    engine.StepTick(PlayerControlFrame.Empty);
+    Assert(goalkeeper.HasPossession, $"Test setup should result in a {team} goalkeeper catch.");
+    return goalkeeper;
 }
 
 static PlayerState CatchBallWithHomeGoalkeeper(MatchEngine engine)
@@ -4216,10 +4433,11 @@ static (int Shots, int Passes) PlayRestartToTheKick(MatchEngine engine)
     var computers = ComputerPlayerController.CreateDefault(engine.CurrentSnapshot);
     var taker = state.Players.Single(player => player.HasPossession);
     var (shots, passes) = (0, 0);
+    var given = state.LastEvent;
     for (var tick = 0; tick < engine.Tuning.RestartDelayTicks + engine.Tuning.RestartProtectionTicks + 5 && taker.HasPossession; tick++)
     {
         engine.StepTick(PlayerInput.Empty, computers);
-        Assert(state.LastEvent.Type != MatchEventType.FourSeconds, "A computer taker should not run out the count.");
+        Assert(state.LastEvent == given || state.LastEvent.Type != MatchEventType.FourSeconds, "A computer taker should not run out the count.");
         shots += state.FeedbackEvents.Count(feedback => feedback.Type == GameplayFeedbackType.ShotContact);
         passes += state.FeedbackEvents.Count(feedback => feedback.Type == GameplayFeedbackType.PassContact);
     }
