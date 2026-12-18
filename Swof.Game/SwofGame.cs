@@ -78,6 +78,12 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
             seed: Environment.TickCount,
             startWithKickoff: true,
             userCount: _inputBuffers.Length);
+        if (_demoAction != MatchDemoAction.None)
+        {
+            // The demos press on a fixed schedule, which the wait before the kickoff would swallow.
+            _engine.ResumeFromRestart();
+        }
+
         _computerPlayers = ComputerPlayerController.CreateDefault(_engine.CurrentSnapshot);
         // ponytail: the match length is read once here; reloading the tuning with F1 mid-match leaves the coach on the old length.
         var matchSeconds = tuning.HalfLengthSeconds * 2f;

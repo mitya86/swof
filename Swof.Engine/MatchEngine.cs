@@ -167,9 +167,14 @@ public sealed class MatchEngine
         {
             // Without this a match opens with the Home fixo on the ball nine metres from its own goal,
             // which the scenarios are built on. Home takes it because Away takes the second half's.
-            // ponytail: play starts at once, with no stoppage or prompt before the first kickoff.
             // The turn starts before the first person, so the first kickoff is theirs.
             engine.State.LeadUser = userCount - 1;
+            engine.StopForRestart(new MatchEvent(
+                MatchEventType.None,
+                RestartKind.Kickoff,
+                TeamSide.Home,
+                Position: Vector2.Zero,
+                Description: "Kickoff to Home."));
             engine.ResetForKickoff(TeamSide.Home);
             engine.UpdateUntakenRestart();
             engine.CurrentSnapshot = MatchSnapshot.FromState(engine.State);
@@ -437,8 +442,7 @@ public sealed class MatchEngine
             var takerStillOnTheSpot = State.Players.Any(player => player.HasPossession && player.Team == _restartWallTeam)
                 && Vector2.Distance(State.Ball.Position, _restartWallSpot) <= _restartPlayedDistance;
             _restartWallTicks = takerStillOnTheSpot ? _restartWallTicks - 1 : 0;
-            // ponytail: a kickoff has no count; after the wait the ball is simply open to a challenge.
-            if (takerStillOnTheSpot && _restartWallTicks == 0 && _restartWallKind != RestartKind.Kickoff)
+            if (takerStillOnTheSpot && _restartWallTicks == 0)
             {
                 GiveRestartToOtherTeam();
                 return;
@@ -2337,6 +2341,18 @@ public sealed class MatchEngine
     {
         var team = Opponent(_restartWallTeam);
         var spot = _restartWallSpot;
+        if (_restartWallKind == RestartKind.Kickoff)
+        {
+            StopForRestart(new MatchEvent(
+                MatchEventType.FourSeconds,
+                RestartKind.Kickoff,
+                team,
+                spot,
+                Description: $"Four seconds. Kickoff to {team}."));
+            ResetForKickoff(team);
+            return;
+        }
+
         if (_restartWallKind == RestartKind.Corner)
         {
             StopForRestart(new MatchEvent(

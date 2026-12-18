@@ -173,6 +173,7 @@ internal sealed class MatchRenderer : IDisposable
                 MatchEventType.GoalScored => "GOAL",
                 _ => snapshot.LastEvent.Restart switch
                 {
+                    RestartKind.Kickoff => "KICKOFF",
                     RestartKind.KickIn => "KICK-IN",
                     RestartKind.Corner => "CORNER",
                     RestartKind.FreeKick => "FREE KICK",

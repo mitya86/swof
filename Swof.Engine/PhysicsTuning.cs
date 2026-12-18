@@ -65,7 +65,8 @@ public sealed record PhysicsTuning
     public int RestartDelayTicks { get; init; } = 60;
     /// <summary>
     /// Ticks the other team is kept out of the centre circle at a kickoff, unless the taker plays the ball
-    /// or carries it out first (0 turns it off). Four seconds, like the count on a futsal restart.
+    /// first (0 turns it off). A taker who lets them run out loses the kickoff to the other team. Four seconds,
+    /// like the count on a futsal restart.
     /// </summary>
     public int KickoffProtectionTicks { get; init; } = 240;
     /// <summary>Distance opponents are kept from a kick-in, corner or free kick (5 m in the futsal laws).</summary>

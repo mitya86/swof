@@ -17,7 +17,7 @@ This repository starts a clean .NET 5v5 futsal engine inspired by one-button arc
 - Direction immediately after shot contact: bend sideways, drive forward, or loft backward relative to the shot.
 - `--two-players` at launch: two people play Home. With two gamepads the second person has the second one and the first the keyboard, touch or the first gamepad; with one gamepad the second person has it. A pass hands its receiver to the other person.
 - P, or the pause button in the top-right corner: open the pause menu to resume, change tactic, or leave the match. T or gamepad Y also cycles the team's tactic (High Press, Half Court, Push Up).
-- R or gamepad Start: skip the short pause before a restart. Play resumes on its own after about a second.
+- R or gamepad Start: skip the short pause before a restart, including the first kickoff. Play resumes on its own after about a second.
 - A match is two three-minute halves on a stopped clock (`HalfLengthSeconds` in the tuning). The host opens on a start screen (Play / Career / Difficulty). After full time, a result screen offers a new match or a return to the start screen.
 - F1: reload the persisted physics-tuning profile.
 - F2: cycle between dry, connected, and arcade action feedback for direct comparison.

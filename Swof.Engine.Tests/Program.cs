@@ -4002,6 +4002,7 @@ static void MatchOpensWithKickoff()
     foreach (var userTeam in new TeamSide?[] { TeamSide.Home, null })
     {
         var engine = MatchEngine.CreateDefault(userControlledTeam: userTeam, startWithKickoff: true);
+        var computers = ComputerPlayerController.CreateDefault(engine.CurrentSnapshot);
         foreach (var snapshot in new[] { engine.CurrentSnapshot, engine.PreviousSnapshot })
         {
             var taker = snapshot.Players.Single(player => player.Id == snapshot.Ball.PossessorId);
@@ -4012,12 +4013,29 @@ static void MatchOpensWithKickoff()
             Assert(
                 snapshot.ActivePlayerId == (userTeam is null ? 0 : taker.Id),
                 "A person should control the kickoff taker, and nobody should be active when no person plays.");
-            Assert(!snapshot.IsBallOutOfPlay, "The first kickoff should be in play at once.");
+            Assert(
+                snapshot.IsBallOutOfPlay && snapshot.LastEvent is { Restart: RestartKind.Kickoff, Team: TeamSide.Home },
+                "The match should open on a wait for Home's kickoff.");
         }
 
         Assert(
             engine.State.Players.Where(player => !player.HasPossession).All(player => StandsForKickoff(engine, player)),
             "Everyone but the taker should stand on their kickoff position.");
+
+        // The clock and the players wait; then the kickoff is live.
+        for (var tick = 1; tick < engine.Tuning.RestartDelayTicks; tick++)
+        {
+            Step(new PlayerInput(Vector2.UnitX, ActionDown: tick % 20 < 5));
+        }
+
+        Assert(engine.State is { IsBallOutOfPlay: true, ClockSeconds: 0f }, "The clock should not run before the first kickoff.");
+        Assert(engine.State.Ball.Position == Vector2.Zero, "The ball should not be played during the wait.");
+        Step(PlayerInput.Empty);
+        Assert(!engine.State.IsBallOutOfPlay, "The kickoff should be live after the restart pause.");
+
+        void Step(PlayerInput input) => engine.StepTick(computers.CreateControlFrame(
+            engine.CurrentSnapshot,
+            userTeam is null ? new Dictionary<int, PlayerInput>() : new Dictionary<int, PlayerInput> { [engine.State.ActivePlayerId] = input }));
     }
 
     var plain = MatchEngine.CreateDefault();
@@ -4039,10 +4057,11 @@ static bool IsInsideCentreCircle(MatchEngine engine, PlayerState player) =>
 
 static void OtherTeamWaitsOutsideCentreCircleAtKickoff()
 {
-    // A person who does nothing at the kickoff keeps the ball for the whole count, then is open to a challenge.
+    // A person who does nothing at the kickoff keeps the ball for the whole count, then loses the kickoff.
     var engine = MatchEngine.CreateDefault(startWithKickoff: true);
     var computers = ComputerPlayerController.CreateDefault(engine.CurrentSnapshot);
     var state = engine.State;
+    engine.ResumeFromRestart();
     var taker = state.Players.Single(player => player.HasPossession);
     var away = state.Players.Where(player => player.Team == TeamSide.Away).ToArray();
     for (var tick = 1; tick < engine.Tuning.KickoffProtectionTicks; tick++)
@@ -4051,18 +4070,32 @@ static void OtherTeamWaitsOutsideCentreCircleAtKickoff()
         Assert(!away.Any(player => IsInsideCentreCircle(engine, player)), $"Away should wait outside the centre circle (tick {tick}).");
     }
 
-    Assert(taker.HasPossession && state.AwayScore == 0, "A taker who waits should still have the ball when the count ends.");
-    var entered = false;
-    for (var tick = 0; tick < 300 && !entered; tick++)
+    Assert(taker.HasPossession && !state.IsBallOutOfPlay, "A taker who waits should still have the ball until the count ends.");
+    engine.StepTick(PlayerInput.Empty, computers);
+    Assert(
+        state.IsBallOutOfPlay && state.LastEvent is { Type: MatchEventType.FourSeconds, Restart: RestartKind.Kickoff, Team: TeamSide.Away },
+        $"After four seconds the kickoff should go to Away, got {state.LastEvent}.");
+    Assert(
+        state.Players.Single(player => player.HasPossession) is { Team: TeamSide.Away, FutsalRole: FutsalOutfieldRole.Pivo },
+        "Away's forward-most outfielder should stand over the ball.");
+    Assert(
+        state.Players.Where(player => !player.HasPossession).All(player => StandsForKickoff(engine, player)),
+        "Both teams should be back on their kickoff positions.");
+    while (state.IsBallOutOfPlay)
     {
         engine.StepTick(PlayerInput.Empty, computers);
-        entered = away.Any(player => IsInsideCentreCircle(engine, player));
     }
 
-    Assert(entered, "Once the count is over, Away may come for the ball.");
+    for (var tick = 0; tick < 60; tick++)
+    {
+        engine.StepTick(PlayerInput.Empty, computers);
+    }
+
+    Assert(state.LastTouchTeam == TeamSide.Away && state.UntakenRestart == RestartKind.None, "Away should take the kickoff it was given.");
 
     // The wall holds a person too, running or sliding. Nobody moves Home here, so its taker never plays the ball.
     engine = MatchEngine.CreateDefault(userControlledTeam: TeamSide.Away, startWithKickoff: true);
+    engine.ResumeFromRestart();
     for (var tick = 0; tick < 200; tick++)
     {
         engine.StepTick(new PlayerInput(new Vector2(-1f, 0f), tick % 40 < 20));
@@ -4072,8 +4105,9 @@ static void OtherTeamWaitsOutsideCentreCircleAtKickoff()
 
     // Once the taker has played the ball the circle is open, long before the count would end.
     engine = MatchEngine.CreateDefault(userControlledTeam: TeamSide.Away, startWithKickoff: true);
+    engine.ResumeFromRestart();
     computers = ComputerPlayerController.CreateDefault(engine.CurrentSnapshot);
-    entered = false;
+    var entered = false;
     for (var tick = 0; tick < 120 && !entered; tick++)
     {
         engine.StepTick(new PlayerInput(new Vector2(-1f, 0f), ActionDown: false), computers);
@@ -4087,6 +4121,7 @@ static void TapAtKickoffReachesTeamMate()
 {
     // The stick pushed forward does not run the ball out of the circle: a kickoff is kicked.
     var held = MatchEngine.CreateDefault(startWithKickoff: true);
+    held.ResumeFromRestart();
     var holder = held.State.Players.Single(player => player.HasPossession);
     var stood = holder.Position;
     for (var tick = 0; tick < 20; tick++)
@@ -4103,6 +4138,7 @@ static void TapAtKickoffReachesTeamMate()
         foreach (var stick in new[] { Vector2.Zero, Vector2.UnitX, -Vector2.UnitX, Vector2.UnitY, -Vector2.UnitY, new Vector2(1f, 1f), new Vector2(1f, -1f), new Vector2(-1f, 1f), new Vector2(-1f, -1f) })
         {
             var engine = MatchEngine.CreateDefault(startWithKickoff: true);
+            engine.ResumeFromRestart();
             var computers = ComputerPlayerController.CreateDefault(engine.CurrentSnapshot);
             var state = engine.State;
             var taker = state.Players.Single(player => player.HasPossession);
@@ -6166,6 +6202,7 @@ static void CareerScreenRefusesForeignFile()
 static void MenuButtonNeverReachesMatch()
 {
     var engine = MatchEngine.CreateDefault(startWithKickoff: true);
+    engine.ResumeFromRestart();
     var flow = new MatchFlow();
     var held = new PlayerInput(Vector2.Zero, ActionDown: true);
     Assert(FlowFrame(flow, engine.CurrentSnapshot, button: true) == FlowEvent.StartMatch, "The button on Play should start the match.");
