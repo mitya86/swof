@@ -20,11 +20,18 @@ Read this reference before changing SWOF AI, tactics, control assignment, or mul
 - Chance comes only from `DecisionNoise.Roll(match, playerId, purpose, holdTicks)`, a hash of the match seed (`MatchState.Seed`), tick and player. Use it for computer error (so far: carry direction leans differently twice a second). Never use `System.Random` in the engine, and never put chance in physics.
 - The user controls an outfielder selected by possession/defensive handoff. The goalkeeper becomes user-controlled only while holding the ball for distribution.
 - A goalkeeper has `GoalkeeperUserDistributionTimeoutTicks` (four seconds) to release the ball, and from the release may not play it again until an opponent has touched it (`_goalkeeperBarredTeam`). Either offence is an `IndirectFreeKick` from the penalty-area line. A barred goalkeeper leaves the ball alone unless it is heading into its own goal; that judgement sits in `TryGoalkeeperCatch`, because goalkeepers have no brain. Outfield players do not know the rule: nobody avoids playing the ball towards a barred goalkeeper.
+- Two people can play Home at one machine (`MatchEngine.CreateDefault(userCount: 2)`, `--two-players` in `Swof.Game`). `MatchState.UserPlayerIds` holds each person's player, always two different ones; `LeadUser` is the person on or nearest the ball, and `ActivePlayerId` is that person's player, so the computer's pressing and team shape, which read `ActivePlayerId`, follow the lead and know nothing of the other person.
+  - Assignment is made in one place, `MatchEngine.GiveControl`: a player somebody already has stays theirs and that person leads; otherwise the next person gets the player. It covers passes, loose balls, restarts and the goalkeeper. A pass hands over as the ball is kicked, not when it arrives, so the receiver can be steered to the ball.
+  - When the other team has the ball only the worst placed person is moved, to the best placed outfielder nobody has, and nobody is moved while one of them is about as well placed or while that person holds the button.
+  - When a pass gives a person a new player, a button they were already holding does nothing until it is let go.
+  - `MatchEngine.CreateControlFrame(inputs, computers)` binds each person's input to their player and is called once a tick; the frames it returns replay the match.
 - Defensive handoff selects a deterministic nearby goal-side outfielder. AI teammates then cover and mark while the human slot remains reserved.
 
 ## Decided Direction, Not Yet A Completed Feature
 
 ### Multiplayer ownership
+
+Two local people on Home are implemented (see current behavior above). The rest of this section, three or four on a side, people on Away and network play, is design only.
 
 - Maximum human count is eight: four outfield controllers per side. Goalkeepers remain AI-controlled except when their team goalkeeper possesses the ball.
 - With one to three humans on a side, users do not own permanent player identities. A completed targeted pass relays control of the receiver to the next user in the side's deterministic rotation.

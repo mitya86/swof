@@ -19,7 +19,8 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
     private readonly GraphicsDeviceManager _graphics;
     private MatchEngine _engine;
     private ComputerPlayerController _computerPlayers;
-    private readonly PlayerInputBuffer _inputBuffer = new();
+    // One per person on Home, in the engine's order.
+    private readonly PlayerInputBuffer[] _inputBuffers;
     private readonly TouchControls _touchControls = new();
     // The start screen, the pause menu and the result all live here; this class only draws them and obeys.
     private readonly MatchFlow _flow;
@@ -75,7 +76,8 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
             tuning,
             outfieldAttributes: outfield,
             seed: Environment.TickCount,
-            startWithKickoff: true);
+            startWithKickoff: true,
+            userCount: _inputBuffers.Length);
         _computerPlayers = ComputerPlayerController.CreateDefault(_engine.CurrentSnapshot);
         // ponytail: the match length is read once here; reloading the tuning with F1 mid-match leaves the coach on the old length.
         var matchSeconds = tuning.HalfLengthSeconds * 2f;
@@ -133,6 +135,7 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
         _opponentTactic = launchOptions.OpponentTactic;
         _opponentCoach = launchOptions.OpponentCoach;
         _demoAction = launchOptions.DemoAction;
+        _inputBuffers = launchOptions.TwoPlayers && _demoAction == MatchDemoAction.None ? [new(), new()] : [new()];
         // Demos, captured frames and --start-paused open in a match, as they did before there was a start screen.
         var startScreen = _demoAction == MatchDemoAction.None
             && (launchOptions.StartScreen || (launchOptions.CapturePath is null && !launchOptions.StartPaused));
@@ -192,7 +195,11 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
 
         if (_demoAction == MatchDemoAction.None)
         {
-            SetNotice("Both teams active: support runs and structured marking", 4.5d);
+            SetNotice(
+                _inputBuffers.Length == 1 ? "Both teams active: support runs and structured marking"
+                : GamePad.GetState(PlayerIndex.One).IsConnected ? "Two players: keyboard or first gamepad, and the last gamepad"
+                : "Two players: connect a gamepad for the second",
+                4.5d);
         }
 
         base.Initialize();
@@ -268,14 +275,15 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
 
         var wasPaused = _flow.IsMenuOpen;
         // The stick and button as they are on the screen: the menus read them before any turn for changed ends.
-        var screenInput = _demoAction == MatchDemoAction.None && (IsActive || _script.Count > 0)
-            ? ReadInput(keyboard, gamePad)
-            : PlayerInput.Empty;
+        var screenInputs = _demoAction == MatchDemoAction.None && (IsActive || _script.Count > 0)
+            ? ReadPeople(keyboard, gamePad)
+            : new PlayerInput[_inputBuffers.Length];
         if (_demoAction == MatchDemoAction.None)
         {
             var flowEvent = _flow.Update(
                 _engine.CurrentSnapshot,
-                screenInput,
+                // Anyone playing can work the menus.
+                screenInputs.Aggregate((one, other) => new PlayerInput(one.Move + other.Move, one.ActionDown || other.ActionDown)),
                 IsNewKeyPress(Keys.P, keyboard),
                 ReadTouches(),
                 ScreenSize(),
@@ -294,11 +302,11 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
             _remainingTouches = touches;
         }
 
-        screenInput = _flow.ForMatch(screenInput);
+        screenInputs = [.. screenInputs.Select(_flow.ForMatch)];
         if (wasPaused && !_flow.IsMenuOpen)
         {
             // Nothing pressed while the menu was open may reach the match as a pass or a shot.
-            _inputBuffer.Reset(screenInput);
+            ResetInputBuffers(screenInputs);
             _touchControls.Reset();
         }
 
@@ -311,19 +319,18 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
         }
 
         var deltaSeconds = Math.Min((float)gameTime.ElapsedGameTime.TotalSeconds, MaxFrameDeltaSeconds);
-        var input = _demoAction == MatchDemoAction.None ? screenInput : ReadDemoInput(deltaSeconds);
-        if (_demoAction == MatchDemoAction.None)
-        {
-            input = AddTouchInput(input);
-        }
-
-        // The view is turned in the second half, so the stick is turned with it.
-        input = _engine.CurrentSnapshot.FromScreen(input);
+        // Touches and the demos are the first person's.
+        screenInputs[0] = _demoAction == MatchDemoAction.None ? AddTouchInput(screenInputs[0]) : ReadDemoInput(deltaSeconds);
 
         if (!_flow.IsMenuOpen)
         {
-            _inputBuffer.Capture(input);
-            _engine.Step(deltaSeconds, _inputBuffer, _computerPlayers, _careerLedger is null ? null : _careerLedger.Watch);
+            for (var user = 0; user < _inputBuffers.Length; user++)
+            {
+                // The view is turned in the second half, so the stick is turned with it.
+                _inputBuffers[user].Capture(_engine.CurrentSnapshot.FromScreen(screenInputs[user]));
+            }
+
+            _engine.Step(deltaSeconds, _inputBuffers, _computerPlayers, _careerLedger is null ? null : _careerLedger.Watch);
             FinishCareerMatch();
         }
 
@@ -397,7 +404,7 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
     {
         _previousKeyboard = Keyboard.GetState();
         _previousGamePad = GamePad.GetState(PlayerIndex.One);
-        _inputBuffer.Reset(ReadInput(_previousKeyboard, _previousGamePad));
+        ResetInputBuffers(ReadPeople(_previousKeyboard, _previousGamePad));
         _touchControls.Reset();
         base.OnActivated(sender, args);
     }
@@ -464,6 +471,31 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
     {
         _computerPlayers.SetTactic(TeamSide.Home, _flow.Tactic);
         SetNotice($"Team tactic: {_flow.Tactic.Name}", 2d);
+    }
+
+    private void ResetInputBuffers(IReadOnlyList<PlayerInput> inputs)
+    {
+        for (var user = 0; user < _inputBuffers.Length; user++)
+        {
+            _inputBuffers[user].Reset(inputs[user]);
+        }
+    }
+
+    /// <summary>
+    /// One input per person. Alone, a person has the keyboard and the gamepad. Two share them out: the second has
+    /// the last gamepad, and the first the keyboard and, when there are two gamepads, the other one.
+    /// </summary>
+    private PlayerInput[] ReadPeople(KeyboardState keyboard, GamePadState gamePad)
+    {
+        if (_inputBuffers.Length == 1)
+        {
+            return [ReadInput(keyboard, gamePad)];
+        }
+
+        var lastGamePad = GamePad.GetState(PlayerIndex.Two, GamePadDeadZone.Circular);
+        return lastGamePad.IsConnected
+            ? [ReadInput(keyboard, gamePad), ReadInput(default, lastGamePad)]
+            : [ReadInput(keyboard, default), ReadInput(default, gamePad)];
     }
 
     private PlayerInput ReadInput(KeyboardState keyboard, GamePadState gamePad)

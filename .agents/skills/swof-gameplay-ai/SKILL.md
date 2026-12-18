@@ -48,7 +48,7 @@ Possession phase, input ownership, and presentation ownership are related but di
 - test both teams gaining possession, passes with and without a valid receiver, interceptions, tackles, and goalkeeper collection;
 - keep the active player and ball readable in the camera and marker presentation.
 
-For future multiplayer, put every local, remote, and AI assignment into the deterministic per-tick control frame. Use the relay and goalkeeper rules in the reference; do not encode controller ownership inside a player brain.
+Two local people on Home exist (`MatchEngine.CreateControlFrame`); for anything further in multiplayer, put every local, remote, and AI assignment into the deterministic per-tick control frame. Use the relay and goalkeeper rules in the reference; do not encode controller ownership inside a player brain.
 
 ## Add Tactics, Coaches, And Difficulty Safely
 

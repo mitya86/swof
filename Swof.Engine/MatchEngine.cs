@@ -11,6 +11,8 @@ public sealed class MatchEngine
     private readonly Dictionary<int, PlayerActionInputState> _playerActionStates = new();
     private int _ballCollectionCooldownTicks;
     private int? _passReceiverId;
+    // A person was given the receiver at the kick, so their stick is still about another player.
+    private bool _passReceiverChangedHands;
     private int? _releasedByPlayerId;
     private int _releasedByCollectionBlockTicks;
     private int _aftertouchTicksRemaining;
@@ -42,6 +44,9 @@ public sealed class MatchEngine
     private bool _aftertouchHeightApplied;
     private TeamSide? _shotTeamWhileActionHeld;
     private int? _shotActionPlayerId;
+    // Per person: whether the button is down, and whether it was down when a pass gave them its receiver.
+    private readonly bool[] _userButtonDown;
+    private readonly bool[] _userButtonIgnored;
     private int _goalkeeperPossessionTicks;
     private int _ticksSinceBallReleased;
     private TeamSide? _lastPossessionTeam;
@@ -54,6 +59,8 @@ public sealed class MatchEngine
         bool opponentMovementEnabled = true)
     {
         State = state;
+        _userButtonDown = new bool[state.UserPlayerIds.Count];
+        _userButtonIgnored = new bool[state.UserPlayerIds.Count];
         Tuning = tuning ?? PhysicsTuning.Default;
         State.SlideFoul = new SlideFoulRule(Tuning.SlideFoulBehindDot, Tuning.SlideTackleHitDistance + Tuning.FootReach);
         UserControlledTeam = userControlledTeam;
@@ -97,8 +104,16 @@ public sealed class MatchEngine
         IReadOnlyList<PlayerAttributes>? outfieldAttributes = null,
         int seed = 0,
         TeamSide? userControlledTeam = TeamSide.Home,
-        bool startWithKickoff = false)
+        bool startWithKickoff = false,
+        int userCount = 1)
     {
+        if (userCount is not (1 or 2))
+        {
+            // ponytail: the relay itself counts in turn for any number; three and four people need the stable
+            // assignment of docs "Multiplayer ownership" and a way to tell them apart on the screen.
+            throw new ArgumentOutOfRangeException(nameof(userCount), userCount, "One or two people can play.");
+        }
+
         tuning ??= PhysicsTuning.Default;
         var field = FieldDimensions.Default;
         var squad = outfieldAttributes ?? DefaultSquad;
@@ -144,7 +159,7 @@ public sealed class MatchEngine
 
         var engine = new MatchEngine(
             // With nobody playing there is no active player; 0 is no player's id.
-            new MatchState(field, players, ball, activePlayerId: userControlledTeam is null ? 0 : 1) { Seed = seed },
+            new MatchState(field, players, ball, activePlayerId: userControlledTeam is null ? 0 : 1, secondUserPlayerId: userCount == 2 ? 2 : null) { Seed = seed },
             tuning,
             userControlledTeam,
             opponentMovementEnabled: opponentMovementEnabled);
@@ -153,6 +168,8 @@ public sealed class MatchEngine
             // Without this a match opens with the Home fixo on the ball nine metres from its own goal,
             // which the scenarios are built on. Home takes it because Away takes the second half's.
             // ponytail: play starts at once, with no stoppage or prompt before the first kickoff.
+            // The turn starts before the first person, so the first kickoff is theirs.
+            engine.State.LeadUser = userCount - 1;
             engine.ResetForKickoff(TeamSide.Home);
             engine.UpdateUntakenRestart();
             engine.CurrentSnapshot = MatchSnapshot.FromState(engine.State);
@@ -218,6 +235,25 @@ public sealed class MatchEngine
         Action<MatchSnapshot>? afterTick = null)
     {
         ArgumentNullException.ThrowIfNull(inputBuffer);
+        return Step(deltaSeconds, [inputBuffer], computerPlayers, afterTick);
+    }
+
+    /// <summary>
+    /// Advances the fixed-tick simulation with one buffered input per person; each goes to the player that person
+    /// has at that tick, and autonomous brains fill the other outfield slots.
+    /// </summary>
+    /// <param name="deltaSeconds">Elapsed presentation time to add to the fixed-tick accumulator.</param>
+    /// <param name="inputBuffers">One buffer per person, in the order of <see cref="MatchState.UserPlayerIds"/>.</param>
+    /// <param name="computerPlayers">The controller that supplies unassigned outfield inputs.</param>
+    /// <param name="afterTick">Called with the snapshot after each tick, for anything that must see every tick.</param>
+    /// <returns>The number of fixed simulation ticks processed.</returns>
+    public int Step(
+        float deltaSeconds,
+        IReadOnlyList<PlayerInputBuffer> inputBuffers,
+        ComputerPlayerController computerPlayers,
+        Action<MatchSnapshot>? afterTick = null)
+    {
+        ArgumentNullException.ThrowIfNull(inputBuffers);
         ArgumentNullException.ThrowIfNull(computerPlayers);
         if (deltaSeconds <= 0f)
         {
@@ -228,12 +264,7 @@ public sealed class MatchEngine
         var ticks = 0;
         while (_accumulatedSeconds >= Tuning.TickSeconds)
         {
-            var assignedInputs = new Dictionary<int, PlayerInput>
-            {
-                [State.ActivePlayerId] = inputBuffer.ConsumeForTick()
-            };
-            var frame = computerPlayers.CreateControlFrame(CurrentSnapshot, assignedInputs);
-            AdvanceOneTick(frame);
+            AdvanceOneTick(CreateControlFrame([.. inputBuffers.Select(buffer => buffer.ConsumeForTick())], computerPlayers));
             afterTick?.Invoke(CurrentSnapshot);
             _accumulatedSeconds -= Tuning.TickSeconds;
             ticks++;
@@ -266,12 +297,39 @@ public sealed class MatchEngine
     /// <param name="computerPlayers">The controller that supplies unassigned outfield inputs.</param>
     public void StepTick(PlayerInput input, ComputerPlayerController computerPlayers)
     {
+        StepTick(CreateControlFrame([input], computerPlayers));
+    }
+
+    /// <summary>
+    /// The control frame for the next tick: each person's input on the player that person has now, and a decision
+    /// from the computer for every other outfielder. Call it once per tick; stepping the same frames through a new
+    /// match with the same seed replays it.
+    /// </summary>
+    /// <param name="userInputs">One input per person, in the order of <see cref="MatchState.UserPlayerIds"/>.</param>
+    /// <param name="computerPlayers">The controller that supplies unassigned outfield inputs.</param>
+    /// <returns>The frame to give <see cref="StepTick(PlayerControlFrame)"/>.</returns>
+    /// <exception cref="ArgumentException">The number of inputs is not the number of people.</exception>
+    public PlayerControlFrame CreateControlFrame(IReadOnlyList<PlayerInput> userInputs, ComputerPlayerController computerPlayers)
+    {
+        ArgumentNullException.ThrowIfNull(userInputs);
         ArgumentNullException.ThrowIfNull(computerPlayers);
-        var assignedInputs = new Dictionary<int, PlayerInput>
+        if (userInputs.Count != State.UserPlayerIds.Count)
         {
-            [State.ActivePlayerId] = input
-        };
-        StepTick(computerPlayers.CreateControlFrame(CurrentSnapshot, assignedInputs));
+            throw new ArgumentException($"{State.UserPlayerIds.Count} people play, but there are {userInputs.Count} inputs.", nameof(userInputs));
+        }
+
+        var assignedInputs = new Dictionary<int, PlayerInput>();
+        for (var user = 0; user < userInputs.Count; user++)
+        {
+            var input = userInputs[user];
+            _userButtonDown[user] = input.ActionDown;
+            _userButtonIgnored[user] &= input.ActionDown;
+            assignedInputs.Add(
+                State.UserPlayerIds[user],
+                _userButtonIgnored[user] ? input with { ActionDown = false } : input);
+        }
+
+        return computerPlayers.CreateControlFrame(CurrentSnapshot, assignedInputs);
     }
 
     public MatchSnapshot GetRenderSnapshot()
@@ -396,13 +454,12 @@ public sealed class MatchEngine
             var standing = controlledPlayer.Position;
             var aimed = controlledPlayer.Facing;
             var move = frame.GetInputOrEmpty(playerId).NormalizedMove;
-            if (controlledPlayer.Id == _passReceiverId
-                && controlledPlayer.Team == UserControlledTeam
-                && controlledPlayer.Id == State.ActivePlayerId)
+            if (controlledPlayer.Id == _passReceiverId && _passReceiverChangedHands)
             {
                 // Control moves to the receiver at the kick, while the person still holds the stick where the
                 // passer was going. Steered by it, the receiver ran off the ball's line and the pass rolled out
                 // of play. Until the pass ends he comes to meet the ball, and the stick is his from his first touch.
+                // A person who already had the receiver when the pass was played keeps the stick.
                 var toBall = State.Ball.Position - controlledPlayer.Position;
                 move = toBall.LengthSquared() > 0.0001f ? Vector2.Normalize(toBall) : Vector2.Zero;
             }
@@ -1255,6 +1312,19 @@ public sealed class MatchEngine
         var targetDistance = target is null ? 0f : Vector2.Distance(player.Position, target.Position);
         var lift = targetDistance >= Tuning.LongPassDistance ? Tuning.PassLiftPerTick : 0f;
 
+        _passReceiverChangedHands = target is not null && target.Team == UserControlledTeam && State.UserOf(target.Id) is null;
+        if (target is not null)
+        {
+            // The relay: the receiver goes to the next person, and the passer stays with whoever passed.
+            TransferUserControlToOutfielder(target);
+        }
+
+        if (_passReceiverChangedHands)
+        {
+            // That person may be holding the button for the player they had. It must not be a slide by this one.
+            _userButtonIgnored[State.LeadUser] = _userButtonDown[State.LeadUser];
+        }
+
         ReleaseBall(player, direction, Tuning.PassSpeedPerTick, lift, Tuning.PassCollectionCooldownTicks, enableAftertouch: false);
         State.AddFeedback(
             GameplayFeedbackType.PassContact,
@@ -1266,10 +1336,6 @@ public sealed class MatchEngine
         player.ActionCharge01 = 0f;
         player.KickAnimation01 = 1f;
         player.Velocity = Vector2.Zero;
-        if (target is not null)
-        {
-            TransferUserControlToOutfielder(target);
-        }
     }
 
     private void KickBall(PlayerState player)
@@ -1337,18 +1403,28 @@ public sealed class MatchEngine
         {
             _goalkeeperPossessionTicks = 0;
             _goalkeeperBarredTeam = player.Team;
-            if (player.Team == UserControlledTeam && State.ActivePlayerId == player.Id)
-            {
-                var nextPlayer = State.Players
-                    .Where(candidate => candidate.Team == player.Team && candidate.Role == PlayerRole.Outfield)
-                    .OrderBy(candidate => Vector2.DistanceSquared(candidate.Position, State.Ball.Position))
-                    .ThenBy(candidate => candidate.Id)
-                    .FirstOrDefault();
-                if (nextPlayer is not null)
-                {
-                    State.ActivePlayerId = nextPlayer.Id;
-                }
-            }
+            TakeUserOffGoalkeeper();
+        }
+    }
+
+    /// <summary>A person has the goalkeeper only while he holds the ball; then they get the nearest free outfielder.</summary>
+    private void TakeUserOffGoalkeeper()
+    {
+        var goalkeeper = State.Players.FirstOrDefault(player => player.IsGoalkeeper && State.UserOf(player.Id) is not null);
+        if (goalkeeper is null)
+        {
+            return;
+        }
+
+        var nextPlayer = State.Players
+            .Where(candidate => candidate.Team == goalkeeper.Team && candidate.Role == PlayerRole.Outfield)
+            .Where(candidate => State.UserOf(candidate.Id) is null)
+            .OrderBy(candidate => Vector2.DistanceSquared(candidate.Position, State.Ball.Position))
+            .ThenBy(candidate => candidate.Id)
+            .FirstOrDefault();
+        if (nextPlayer is not null)
+        {
+            State.SetUserPlayer(State.UserOf(goalkeeper.Id)!.Value, nextPlayer.Id);
         }
     }
 
@@ -1580,7 +1656,6 @@ public sealed class MatchEngine
     private void BeginGoalkeeperHandsPossession(PlayerState goalkeeper)
     {
         var previousPossessorId = State.Ball.PossessorId;
-        var previousActivePlayerId = State.ActivePlayerId;
         var possessionTeamChanged = _lastPossessionTeam != goalkeeper.Team;
         foreach (var player in State.Players)
         {
@@ -1614,8 +1689,7 @@ public sealed class MatchEngine
 
         if (goalkeeper.Team == UserControlledTeam)
         {
-            State.ActivePlayerId = goalkeeper.Id;
-            _playerActionStates.Remove(previousActivePlayerId);
+            GiveControl(goalkeeper, NextUser);
             _playerActionStates.Remove(goalkeeper.Id);
             _shotTeamWhileActionHeld = null;
             _shotActionPlayerId = null;
@@ -1919,14 +1993,12 @@ public sealed class MatchEngine
 
     private void TransferUserControlToOutfielder(PlayerState player)
     {
-        if (player.Team != UserControlledTeam
-            || player.Role != PlayerRole.Outfield
-            || State.ActivePlayerId == player.Id)
+        if (player.Team != UserControlledTeam || player.Role != PlayerRole.Outfield)
         {
             return;
         }
 
-        SetActiveUserPlayer(player);
+        GiveControl(player, NextUser);
     }
 
     private void UpdateUserControlForPossession(PlayerState possessor)
@@ -1953,17 +2025,29 @@ public sealed class MatchEngine
         if (UserControlledTeam is null
             || State.IsBallOutOfPlay
             || _lastPossessionTeam == UserControlledTeam
-            || possessor?.Team == UserControlledTeam
-            || (_playerActionStates.TryGetValue(State.ActivePlayerId, out var action) && action.PreviousActionDown))
+            || possessor?.Team == UserControlledTeam)
         {
-            // Not while the button is down: a tackle being wound up stays with the player winding it.
             return;
         }
 
-        SelectUserDefenderForOpponentPossession(State.Ball.Position, forceSwitch: false);
+        // Not while the button is down: a tackle being wound up stays with the player winding it.
+        var movable = Enumerable.Range(0, State.UserPlayerIds.Count)
+            .Where(user => !(_playerActionStates.TryGetValue(State.UserPlayerIds[user], out var action) && action.PreviousActionDown))
+            .ToArray();
+        if (movable.Length > 0)
+        {
+            SelectUserDefenderForOpponentPossession(State.Ball.Position, forceSwitch: false, movable);
+        }
     }
 
-    private void SelectUserDefenderForOpponentPossession(Vector2 threatPosition, bool forceSwitch)
+    /// <summary>
+    /// Sees to it that a person has a player well placed to defend. When none has, the one whose player is worst
+    /// placed gets the best; the other keeps his, so one change of the play never moves two people.
+    /// </summary>
+    private void SelectUserDefenderForOpponentPossession(
+        Vector2 threatPosition,
+        bool forceSwitch,
+        IReadOnlyList<int>? movableUsers = null)
     {
         var allOutfielders = State.Players
             .Where(player => player.Team == UserControlledTeam && player.Role == PlayerRole.Outfield)
@@ -1981,16 +2065,27 @@ public sealed class MatchEngine
             return;
         }
 
-        var current = candidates.FirstOrDefault(player => player.Id == State.ActivePlayerId);
-        if (!forceSwitch
-            && current is not null
-            && DefensiveControlScore(current, threatPosition)
-                <= DefensiveControlScore(best, threatPosition) + DefensiveControlSwitchHysteresis)
+        // A person on a slider or the goalkeeper has nobody to defend with.
+        float ScoreOf(int user) => candidates.FirstOrDefault(player => player.Id == State.UserPlayerIds[user]) is PlayerState current
+            ? DefensiveControlScore(current, threatPosition)
+            : float.PositiveInfinity;
+
+        var users = Enumerable.Range(0, State.UserPlayerIds.Count).ToArray();
+        if (!forceSwitch)
         {
-            return;
+            // The lead comes first, so two people about as well placed do not keep swapping it.
+            var wellPlaced = DefensiveControlScore(best, threatPosition) + DefensiveControlSwitchHysteresis;
+            foreach (var user in users.OrderBy(user => user == State.LeadUser ? 0 : 1))
+            {
+                if (ScoreOf(user) <= wellPlaced)
+                {
+                    State.LeadUser = user;
+                    return;
+                }
+            }
         }
 
-        SetActiveUserPlayer(best);
+        GiveControl(best, (movableUsers ?? users).OrderByDescending(ScoreOf).ThenBy(user => user).First());
     }
 
     private float DefensiveControlScore(PlayerState player, Vector2 threatPosition)
@@ -2002,17 +2097,25 @@ public sealed class MatchEngine
             + wrongSideDistance * DefensiveWrongSidePenalty;
     }
 
-    private void SetActiveUserPlayer(PlayerState player)
+    /// <summary>The person whose turn it is; with one person, always that one.</summary>
+    private int NextUser => (State.LeadUser + 1) % State.UserPlayerIds.Count;
+
+    /// <summary>
+    /// Every change of control goes through here. A player some person already has stays theirs, so two people
+    /// never share one; otherwise the given person leaves their player for this one. Either way they now lead.
+    /// </summary>
+    private void GiveControl(PlayerState player, int user)
     {
-        if (State.ActivePlayerId == player.Id)
+        if (State.UserOf(player.Id) is int holder)
         {
+            State.LeadUser = holder;
             return;
         }
 
-        var previousActivePlayerId = State.ActivePlayerId;
-        State.ActivePlayerId = player.Id;
-        _playerActionStates.Remove(previousActivePlayerId);
+        _playerActionStates.Remove(State.UserPlayerIds[user]);
         _playerActionStates.Remove(player.Id);
+        State.SetUserPlayer(user, player.Id);
+        State.LeadUser = user;
     }
 
     private void ResolveGoalkeeperZone(PlayerState goalkeeper)
@@ -2286,6 +2389,7 @@ public sealed class MatchEngine
         State.IsBallOutOfPlay = true;
         State.RestartTicksRemaining = Tuning.RestartDelayTicks;
         State.LastEvent = matchEvent;
+        TakeUserOffGoalkeeper();
     }
 
     private void ResetForKickoff(TeamSide kickoffTeam)
@@ -2339,10 +2443,9 @@ public sealed class MatchEngine
         // A computer's taker faces its own half from the far side of the ball: it sees its team-mates and taps
         // back, where facing forward it carried the ball sideways and the team that scored got the shots.
         // Every team-mate is behind the centre line; PassBall sends the first tap to the nearest of them.
-        // ponytail: placement by who controls the team. With control per player (multiplayer) this breaks;
-        // the upgrade is a computer kickoff instruction that taps back, then everyone faces forward.
+        // Whose taker he is was settled just above: on a team people play, one of them always has him.
         var forward = FacingForTeam(kickoffTeam);
-        var facing = kickoffTeam == UserControlledTeam
+        var facing = State.UserOf(player.Id) is not null
             ? forward
             : FacingForTeam(kickoffTeam == TeamSide.Home ? TeamSide.Away : TeamSide.Home);
         player.Position = -facing.ToUnitVector() * Tuning.DribbleLeadDistance;
