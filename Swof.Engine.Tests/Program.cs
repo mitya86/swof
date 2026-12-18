@@ -154,6 +154,8 @@ var tests = new (string Name, Action Test)[]
     ("a disciplined player who fits takes up his coach's style", DisciplinedPlayerTakesUpCoachStyle),
     ("a training session develops the squad and replays from its seed", TrainingSessionDevelopsSquad),
     ("a career develops after a match and is saved and loaded whole", CareerDevelopsAndIsSavedWhole),
+    ("a career is opened from the start screen, shown between matches and left", CareerScreenBetweenMatches),
+    ("a file that is not a career is refused on screen and left as it is", CareerScreenRefusesForeignFile),
     ("a short touch passes and a held touch shoots", ShortTouchPassesAndHeldTouchShoots),
     ("goalkeeper guards from inside its own area", GoalkeeperGuardsFromInsideOwnArea),
     ("set goalkeeper is beaten from range but not from distance", SetGoalkeeperIsBeatenFromRangeButNotFromDistance),
@@ -4833,6 +4835,13 @@ static void TrainingSessionDevelopsSquad()
     Assert(once[2].Habits.CarryPatience < PlayerHabits.Runner.CarryPatience, "Habits that are not borne out should settle back over a session.");
 }
 
+static string WithInsight(string careerJson, int insight)
+{
+    var json = System.Text.Json.Nodes.JsonNode.Parse(careerJson)!;
+    json["Coach"]!["Insight"] = insight;
+    return json.ToJsonString();
+}
+
 static void CareerDevelopsAndIsSavedWhole()
 {
     Assert(Career.New(5).ToJson() == Career.New(5).ToJson() && Career.New(5).ToJson() != Career.New(6).ToJson(), "A seed should always roll the same career.");
@@ -4841,7 +4850,7 @@ static void CareerDevelopsAndIsSavedWhole()
     var lineup = career.Lineup();
     var (own, court) = Training.Drill(lineup, career.Coach, seed: 1);
     var tactic = career.Coach.UsualTactic;
-    career.AfterMatch(own, court, tactic, goalDifference: 2);
+    career.AfterMatch(own, court, tactic, new CareerResult(3, 1));
     Assert(career.MatchesPlayed == 1 && career.Coach.ResultsWith(tactic) == (1, 2), "A finished match should be counted and its result remembered.");
     Assert(
         career.Squad.Select(player => player.Name).Order().SequenceEqual(lineup.Select(player => player.Name).Order())
@@ -4854,6 +4863,7 @@ static void CareerDevelopsAndIsSavedWhole()
         career.Save(path);
         var loaded = Career.LoadOrNew(path, seed: 99);
         Assert(loaded.ToJson() == career.ToJson() && loaded.Coach.UsualTactic == career.Coach.UsualTactic, "A saved career should load as it was.");
+        Assert(loaded.LastResult == new CareerResult(3, 1), "A saved career should remember its last result.");
     }
     finally
     {
@@ -4861,7 +4871,7 @@ static void CareerDevelopsAndIsSavedWhole()
     }
 
     Assert(Career.LoadOrNew(path, seed: 5).ToJson() == Career.New(5).ToJson(), "With no file a new career should be rolled.");
-    foreach (var broken in new[] { "not json", Career.New(5).ToJson().Replace("\"Version\": 1", "\"Version\": 2"), Career.New(5).ToJson().Replace("\"CarryPatience\": 1", "\"CarryPatience\": 9"), Career.New(5).ToJson().Replace("\"Habits\"", "\"Habit\"") })
+    foreach (var broken in new[] { "not json", Career.New(5).ToJson().Replace("\"Version\": 1", "\"Version\": 2"), Career.New(5).ToJson().Replace("\"CarryPatience\": 1", "\"CarryPatience\": 9"), Career.New(5).ToJson().Replace("\"Habits\"", "\"Habit\""), WithInsight(Career.New(5).ToJson(), 9) })
     {
         try
         {
@@ -5296,15 +5306,17 @@ static void StartScreenPicksDifficultyAndStartsMatch()
     var match = MatchEngine.CreateDefault(startWithKickoff: true).CurrentSnapshot;
     var flow = new MatchFlow();
     Assert(flow.Screen == MatchScreen.Start && flow.IsMenuOpen && flow.Heading == Product.Name, "The game should open on a start screen headed by the product's name.");
-    Assert(flow.Menu.Labels.SequenceEqual(["Play", "Difficulty: normal"]), "The start screen should offer Play and the difficulty, normal first.");
+    Assert(flow.Menu.Labels.SequenceEqual(["Play", "Career", "Difficulty: normal"]) && flow.Lines.Count == 0, "The start screen should offer Play, the career and the difficulty, normal first.");
 
     // A held stick moves the cursor once, and a held button chooses once.
     FlowFrame(flow, match, stickY: 1f);
     FlowFrame(flow, match, stickY: 1f);
     Assert(flow.Cursor == 1, "A stick held down should move the cursor one item, not run to the end or past it.");
+    FlowFrame(flow, match);
+    FlowFrame(flow, match, stickY: 1f);
     FlowFrame(flow, match, button: true);
     FlowFrame(flow, match, button: true);
-    Assert(flow.Difficulty == Difficulty.Hard && flow.Menu.Labels[1] == "Difficulty: hard", "A held button should step the difficulty once.");
+    Assert(flow.Difficulty == Difficulty.Hard && flow.Menu.Labels[2] == "Difficulty: hard", "A held button should step the difficulty once.");
     FlowFrame(flow, match);
     FlowFrame(flow, match, button: true);
     FlowFrame(flow, match);
@@ -5312,12 +5324,119 @@ static void StartScreenPicksDifficultyAndStartsMatch()
     Assert(flow.Difficulty == Difficulty.Normal, "The difficulty should go round: normal, hard, easy, normal.");
     FlowFrame(flow, match);
     FlowFrame(flow, match, stickY: -1f);
+    FlowFrame(flow, match);
+    FlowFrame(flow, match, stickY: -1f);
+    FlowFrame(flow, match);
     FlowFrame(flow, match, stickY: -1f);
     Assert(flow.Cursor == 0, "A stick held up should stop on the first item.");
     Assert(FlowFrame(flow, match, button: true) == FlowEvent.StartMatch, "The button on Play should ask the host for a match.");
     Assert(flow.Screen == MatchScreen.Playing && !flow.IsMenuOpen && !flow.Menu.IsOpen, "After Play the match should be on screen with no menu.");
 
     Assert(new MatchFlow(startScreen: false).Screen == MatchScreen.Playing, "A flow asked for no start screen should open in a match.");
+}
+
+static void CareerScreenBetweenMatches()
+{
+    var match = MatchEngine.CreateDefault(startWithKickoff: true).CurrentSnapshot;
+    var path = Path.Combine(Path.GetTempPath(), $"swof-career-screen-{Environment.ProcessId}.json");
+    try
+    {
+        var flow = new MatchFlow(tactic: TeamTactic.PushUp, careerPath: path, careerSeed: 5);
+        Assert(!File.Exists(path) && flow.Career is null, "Nothing should be read or written until the career is opened.");
+
+        // Lets go of everything, moves down and presses the button.
+        FlowEvent Choose(int down, float seconds = 0f)
+        {
+            FlowFrame(flow, match, seconds: seconds);
+            for (var i = 0; i < down; i++)
+            {
+                FlowFrame(flow, match, stickY: 1f, seconds: seconds);
+                FlowFrame(flow, match, seconds: seconds);
+            }
+
+            return FlowFrame(flow, match, button: true, seconds: seconds);
+        }
+
+        Assert(Choose(1) == FlowEvent.None && flow.Screen == MatchScreen.Career && flow.Heading == "Career", "Career on the start screen should open the career.");
+        Assert(flow.Menu.Labels.SequenceEqual(["Play", "Leave"]), "The career should offer its next match and leaving.");
+        var lineup = Career.New(5).Lineup();
+        Assert(
+            flow.Lines.SequenceEqual(
+            [
+                $"Fixo: {lineup[0].Name}   Left ala: {lineup[1].Name}   Right ala: {lineup[2].Name}   Pivo: {lineup[3].Name}",
+                "Coach's tactic: high press",
+                "Matches: 0"
+            ]),
+            $"The career should show the squad in its slots and the coach's tactic ({string.Join(" / ", flow.Lines)}).");
+        Assert(File.Exists(path) && Career.LoadOrNew(path, 99).ToJson() == Career.New(5).ToJson(), "A new career should be kept at once, so the squad shown is the squad that plays.");
+
+        // Play, and leave the match early: it counts for nothing and the career is still there.
+        Assert(Choose(0) == FlowEvent.StartMatch && flow.Screen == MatchScreen.Playing && flow.Career is not null && flow.Lines.Count == 0, "Play should ask the host for a career match.");
+        flow.SetTactic(flow.Career!.Coach.UsualTactic);
+        FlowFrame(flow, match, pause: true);
+        Assert(Choose(4) == FlowEvent.LeaveMatch && flow.Screen == MatchScreen.Career && flow.Career.MatchesPlayed == 0, "Leaving a career match should go back to the career and count nothing.");
+
+        // Play to full time: the career is finished and saved before the flow sees the end.
+        Assert(Choose(0) == FlowEvent.StartMatch, "Play should start the match again.");
+        var (own, court) = Training.Drill(flow.Career.Lineup(), flow.Career.Coach, seed: 1);
+        flow.FinishCareerMatch(own, court, flow.Tactic, new CareerResult(2, 1));
+        match = match with { HomeScore = 2, AwayScore = 1, IsMatchOver = true };
+        FlowFrame(flow, match, seconds: 100f);
+        Assert(flow.Screen == MatchScreen.Career && flow.Lines[2] == "Matches: 1   Last result: Home 2 - 1 Away", $"Full time should show the career with the result ({string.Join(" / ", flow.Lines)}).");
+        Assert(Career.LoadOrNew(path, 99).MatchesPlayed == 1, "Full time should save the career.");
+        Assert(Choose(0, seconds: 100.5f) == FlowEvent.None && flow.Screen == MatchScreen.Career, "A press meant for a last shot should not start the next match.");
+        Assert(Choose(0, seconds: 101.1f) == FlowEvent.StartMatch, "After a second Play should start the next match.");
+
+        // Leaving the career turns it off for the matches after it.
+        match = match with { IsMatchOver = false };
+        FlowFrame(flow, match, pause: true, seconds: 102f);
+        Assert(Choose(4, seconds: 102f) == FlowEvent.LeaveMatch && Choose(1, seconds: 102f) == FlowEvent.LeaveMatch, "Leave should leave the match, then the career.");
+        Assert(flow.Screen == MatchScreen.Start && flow.Career is null && flow.Tactic == TeamTactic.PushUp, "Outside the career there should be no squad, and the person's own tactic should be back.");
+        flow.FinishCareerMatch(own, court, flow.Tactic, new CareerResult(9, 0));
+        Assert(Career.LoadOrNew(path, 99).MatchesPlayed == 1, "A match outside the career should not count in it.");
+        Assert(Choose(0, seconds: 103f) == FlowEvent.StartMatch, "Play should start a plain match.");
+        FlowFrame(flow, match with { IsMatchOver = true }, seconds: 200f);
+        Assert(flow.Screen == MatchScreen.FullTime, "A plain match should end on the plain result.");
+    }
+    finally
+    {
+        File.Delete(path);
+    }
+}
+
+static void CareerScreenRefusesForeignFile()
+{
+    var match = MatchEngine.CreateDefault(startWithKickoff: true).CurrentSnapshot;
+    var path = Path.Combine(Path.GetTempPath(), $"swof-career-refus\u00e9-{Environment.ProcessId}.json");
+    try
+    {
+        var foreign = Career.New(5).ToJson().Replace("\"Version\": 1", "\"Version\": 2");
+        File.WriteAllText(path, foreign);
+        var flow = new MatchFlow(careerPath: path);
+        flow.OpenCareer(intoMatch: true);
+        Assert(flow.Screen == MatchScreen.Career && flow.Career is null && flow.Menu.Labels.SequenceEqual(["Leave"]), "A career of another version should not be played.");
+        Assert(
+            flow.Lines[0].Contains("not a career") && flow.Lines.All(line => line.All(character => character is >= ' ' and <= '~')),
+            "The screen should say why, in characters the font has.");
+        Assert(File.ReadAllText(path) == foreign, "The refused file should be left as it was.");
+        Assert(FlowFrame(flow, match, button: true) == FlowEvent.LeaveMatch && flow.Screen == MatchScreen.Start, "The button should leave for the start screen.");
+
+        // A folder stands where the file should be: the career plays, and the screen says it is not kept.
+        File.Delete(path);
+        Directory.CreateDirectory(path);
+        flow.OpenCareer();
+        Assert(flow.Career is not null && flow.Lines.Contains("The career could not be saved:") && flow.Menu.Labels.Count == 2, "A career that cannot be saved should still be played, and say so.");
+    }
+    finally
+    {
+        File.Delete(path + ".new");
+        if (Directory.Exists(path))
+        {
+            Directory.Delete(path);
+        }
+
+        File.Delete(path);
+    }
 }
 
 static void MenuButtonNeverReachesMatch()

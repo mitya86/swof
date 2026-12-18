@@ -71,7 +71,7 @@ td.num, th.num { text-align: right; }
       <div class="row"><strong>1. A real futsal match</strong><span class="state done">closed for this run</span><p>Kickoffs, halves with a change of ends, one foul, free kicks, 5 m at restarts, the four-second count, penalties and accumulated fouls with the 10 m kick exist. Cards, advantage and extra time are decided against for now, with the numbers in the entry below; cards are to be looked at again after a person has played.</p></div>
       <div class="row"><strong>2. Touch</strong><span class="state part">builds, never run on a device</span><p>The game reads real fingers and CI packages it as an Android app on every change. Nobody has installed that package on a phone. What a phone will show first is in the entry below.</p></div>
       <div class="row"><strong>3. Tactics as data</strong><span class="state done">closed for this run</span><p>Three defensive tactics, chosen from the pause menu, and a coach for a computer team that changes its tactic by the score. The coach is off until the difficulty choice turns it on. A fix for two waiting teams was tried once and decided against.</p></div>
-      <div class="row"><strong>4. Product shell</strong><span class="state done">closed for this run</span><p>A start screen, three difficulty levels, a pause menu with a way out, and a result at full time. The whole flow lives in the engine with scenarios, so new graphics only replace the drawing. No settings, no team choice, nothing saved between launches.</p></div>
+      <div class="row"><strong>4. Product shell</strong><span class="state done">closed for this run</span><p>A start screen, a career with a screen between its matches, three difficulty levels, a pause menu with a way out, and a result at full time. The whole flow lives in the engine with scenarios, so new graphics only replace the drawing. No settings and no team choice; only the career is saved between launches.</p></div>
       <div class="row"><strong>5. Release preparation</strong><span class="state done">packaged builds from CI</span><p>The build machines can produce four downloads on request: Windows, macOS, Linux and Android. They are stopped by the account's billing at the moment, so none exists yet for the final commit. Signing, store listings and a public release are the owner's and were not touched.</p></div>
     </div>
   </section>
@@ -89,6 +89,40 @@ td.num, th.num { text-align: right; }
   <section class="entries">
     <h2>Entries, newest first</h2>
     <!-- NEW-ENTRIES-HERE -->
+    <article class="entry">
+      <header>
+        <div class="meta"><span class="label">17 Dec 2026</span><span class="tag">Career</span><span class="label">pull request @PR@</span></div>
+        <h3>A career you can reach from the start screen</h3>
+      </header>
+      <div class="part-block">
+        <p class="label">What it does</p>
+        <ul>
+          <li>The start screen now offers Play, Career and Difficulty. Career shows your four players in the slots the coach gives them for the next match, his tactic, how many matches you have played and the last result. Play starts the next match; Leave goes back.</li>
+          <li>At full time the squad develops and trains, the career is saved, and you are back on this screen.</li>
+        </ul>
+      </div>
+      <div class="part-block decision">
+        <p class="label">Decisions</p>
+        <ul>
+          <li><strong>One career, in one place.</strong> It is kept as <code>SWOF/career.json</code> in your application data folder, beside the physics tuning. The launch option <code>--career=</code> still plays a career from any other file, and now opens on the career's screen.</li>
+          <li><strong>Saved as soon as it is rolled.</strong> Otherwise you could look at a squad, leave, and come back to four different players.</li>
+          <li><strong>A file it cannot read is never replaced.</strong> The screen says so, names the file and offers only Leave. To start again, move the file away; there is no button for that, because it would throw a career away.</li>
+          <li><strong>A match you leave counts for nothing,</strong> as before. It also means a losing match can be abandoned without a mark.</li>
+          <li><strong>The coach's tactic stays in the career.</strong> When you leave it, your own choice is back for ordinary matches.</li>
+        </ul>
+      </div>
+      <div class="part-block">
+        <p class="label">Not exercised</p>
+        <ul>
+          <li>Nobody has played it. It was checked by scenarios and captured frames, including one real match cut to two halves of three seconds so that full time came quickly.</li>
+          <li>The pause at full time while the squad trains was not measured on a slow machine or a phone.</li>
+          <li>The Android build was not made, and the save folder on a phone was not tried. If the file cannot be written there, the career should still play and say it was not saved.</li>
+          <li>Windows and Linux were not run.</li>
+          <li>During a match your players still carry the old names (Mara, Rook, Vale, Tavi), not the career's.</li>
+          <li>Ordinary play is untouched: 100 computer matches are identical to before, line by line.</li>
+        </ul>
+      </div>
+    </article>
     <article class="entry">
       <header>
         <div class="meta"><span class="label">19 Nov 2026</span><span class="tag">Look</span><span class="label">pull request 50</span></div>

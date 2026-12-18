@@ -29,8 +29,6 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
     private IReadOnlyList<TouchPoint> _remainingTouches = [];
     private readonly string? _capturePath;
     private readonly bool _opponentCoach;
-    private readonly string? _careerPath;
-    private readonly Career? _career;
     private SpellLedger? _careerLedger;
     private TeamTactic? _careerTactic;
     private MatchRenderer? _renderer;
@@ -66,7 +64,8 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
         var tuning = PhysicsTuningStore.LoadOrDefault();
         var level = _flow.Difficulty;
         var outfield = level.Squad(MatchEngine.DefaultSquad, TeamSide.Away).ToArray();
-        var lineup = _career?.Lineup();
+        var career = _flow.Career;
+        var lineup = career?.Lineup();
         for (var slot = 0; slot < (lineup?.Count ?? 0); slot++)
         {
             outfield[slot] = lineup![slot].Attributes;
@@ -92,7 +91,8 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
             _computerPlayers.SetCoach(TeamSide.Away, new Coach(TeamSide.Away, TacticByScore.ChaseAndHold(matchSeconds)));
         }
 
-        if (_career is not null && lineup is not null)
+        _careerLedger = null;
+        if (career is not null && lineup is not null)
         {
             // The coach sets out his squad and picks the tactic; the person can still change it during the match.
             foreach (var (id, player) in HomeOutfielders().Zip(lineup))
@@ -101,7 +101,7 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
                 _computerPlayers.SetTraits(id, player.Traits);
             }
 
-            _flow.SetTactic(_career.Coach.UsualTactic);
+            _flow.SetTactic(career.Coach.UsualTactic);
             _careerTactic = _flow.Tactic;
             _careerLedger = new SpellLedger();
         }
@@ -115,7 +115,7 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
     /// <summary>At full time the career develops from the match, trains and is saved, once per match.</summary>
     private void FinishCareerMatch()
     {
-        if (_career is null || _careerLedger is null || _careerTactic is null || !_engine.CurrentSnapshot.IsMatchOver)
+        if (_careerLedger is null || _careerTactic is null || !_engine.CurrentSnapshot.IsMatchOver)
         {
             return;
         }
@@ -123,8 +123,7 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
         var match = _engine.CurrentSnapshot;
         var court = _careerLedger.Counts.Values.Aggregate(default(PlayerSpells), (sum, spells) => sum + spells);
         // ponytail: the training session runs here on the game thread, a short hitch at full time; move it off the thread if it shows.
-        _career.AfterMatch([.. HomeOutfielders().Select(_careerLedger.Of)], court, _careerTactic, match.HomeScore - match.AwayScore);
-        _career.Save(_careerPath!);
+        _flow.FinishCareerMatch([.. HomeOutfielders().Select(_careerLedger.Of)], court, _careerTactic, new CareerResult(match.HomeScore, match.AwayScore));
         _careerLedger = null;
     }
 
@@ -134,12 +133,16 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
         _opponentTactic = launchOptions.OpponentTactic;
         _opponentCoach = launchOptions.OpponentCoach;
         _demoAction = launchOptions.DemoAction;
-        _careerPath = launchOptions.CareerPath;
-        _career = _careerPath is null ? null : Career.LoadOrNew(_careerPath, Environment.TickCount);
         // Demos, captured frames and --start-paused open in a match, as they did before there was a start screen.
         var startScreen = _demoAction == MatchDemoAction.None
             && (launchOptions.StartScreen || (launchOptions.CapturePath is null && !launchOptions.StartPaused));
-        _flow = new MatchFlow(startScreen, launchOptions.TeamTactic);
+        _flow = new MatchFlow(startScreen, launchOptions.TeamTactic, launchOptions.CareerPath, Environment.TickCount);
+        // A career named at launch opens at once; the demos draw no menu and play without it.
+        if (launchOptions.CareerPath is not null && !launchOptions.StartScreen && _demoAction == MatchDemoAction.None)
+        {
+            _flow.OpenCareer(intoMatch: !startScreen);
+        }
+
         StartMatch();
         _capturePath = launchOptions.CapturePath;
         _captureAfterSeconds = launchOptions.CaptureAfterSeconds;
@@ -256,7 +259,7 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
             SetNotice(_cameraEffectsEnabled ? "Camera feedback enabled" : "Camera feedback disabled", 1.5d);
         }
 
-        if ((IsNewKeyPress(Keys.T, keyboard) || IsNewButtonPress(Buttons.Y, gamePad)) && _flow.Screen != MatchScreen.Start)
+        if ((IsNewKeyPress(Keys.T, keyboard) || IsNewButtonPress(Buttons.Y, gamePad)) && _flow.Screen is not (MatchScreen.Start or MatchScreen.Career))
         {
             var tactics = MatchFlow.Tactics;
             _flow.SetTactic(tactics[(tactics.ToList().IndexOf(_flow.Tactic) + 1) % tactics.Count]);
@@ -372,7 +375,8 @@ internal sealed class SwofGame : Microsoft.Xna.Framework.Game
             _touchControls,
             _demoAction == MatchDemoAction.None ? _flow.Menu : null,
             _flow.Cursor,
-            _flow.Heading);
+            _flow.Heading,
+            _flow.Lines);
         base.Draw(gameTime);
         if (_capturePath is not null && _runtimeSeconds >= _captureAfterSeconds)
         {

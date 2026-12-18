@@ -14,7 +14,10 @@ public enum MatchScreen
     Start,
     Playing,
     Paused,
-    FullTime
+    FullTime,
+
+    /// <summary>The career between matches, or why it could not be opened.</summary>
+    Career
 }
 
 /// <summary>What the host must do after a read of the flow.</summary>
@@ -22,10 +25,13 @@ public enum FlowEvent
 {
     None,
 
-    /// <summary>Start a new match with <see cref="MatchFlow.Difficulty"/> and <see cref="MatchFlow.Tactic"/>.</summary>
+    /// <summary>
+    /// Start a new match with <see cref="MatchFlow.Difficulty"/> and <see cref="MatchFlow.Tactic"/>, and with Home as
+    /// the squad of <see cref="MatchFlow.Career"/> when there is one.
+    /// </summary>
     StartMatch,
 
-    /// <summary>The match was left for the start screen.</summary>
+    /// <summary>The match or the career was left; a fresh match waits behind the menu.</summary>
     LeaveMatch,
 
     /// <summary><see cref="MatchFlow.Tactic"/> changed during a match.</summary>
@@ -33,9 +39,10 @@ public enum FlowEvent
 }
 
 /// <summary>
-/// Which screen the game is on and what its menu holds: the start screen, the match, the pause menu and the
-/// result at full time. A host draws <see cref="Heading"/> and <see cref="Menu"/> and acts on the events; it decides
-/// nothing itself. Menus are worked with the same stick and button as the match, or by touching an item.
+/// Which screen the game is on and what its menu holds: the start screen, the career between its matches, the
+/// match, the pause menu and the result at full time. A host draws <see cref="Heading"/>, <see cref="Lines"/> and
+/// <see cref="Menu"/> and acts on the events; it decides nothing itself. Menus are worked with the same stick and
+/// button as the match, or by touching an item.
 /// </summary>
 public sealed class MatchFlow
 {
@@ -44,17 +51,28 @@ public sealed class MatchFlow
 
     public static IReadOnlyList<TeamTactic> Tactics { get; } = [TeamTactic.HighPress, TeamTactic.HalfCourt, TeamTactic.PushUp];
 
+    private static readonly string[] SlotNames = ["Fixo", "Left ala", "Right ala", "Pivo"];
+
+    private readonly string _careerPath;
+    private readonly int _careerSeed;
     private int _stick;
     private bool _buttonDown;
     private bool _buttonIsMenus;
-    private float _shownAtSeconds;
+    private float _heldUntilSeconds;
     private string _result = string.Empty;
+    private string? _careerProblem;
+    private TeamTactic _tacticOutsideCareer;
 
     /// <param name="startScreen">False opens straight into a match, for demos and captured frames.</param>
     /// <param name="tactic">The person's team's tactic at the start.</param>
-    public MatchFlow(bool startScreen = true, TeamTactic? tactic = null)
+    /// <param name="careerPath">The file the career is kept in; <see cref="AI.Career.DefaultPath"/> when omitted. Nothing is read until the career is opened.</param>
+    /// <param name="careerSeed">What a new career is rolled from when there is no file.</param>
+    public MatchFlow(bool startScreen = true, TeamTactic? tactic = null, string? careerPath = null, int careerSeed = 0)
     {
         Tactic = tactic ?? TeamTactic.HighPress;
+        _tacticOutsideCareer = Tactic;
+        _careerPath = careerPath ?? Career.DefaultPath;
+        _careerSeed = careerSeed;
         Show(startScreen ? MatchScreen.Start : MatchScreen.Playing, 0f);
     }
 
@@ -67,6 +85,9 @@ public sealed class MatchFlow
     /// <summary>The person's team's tactic.</summary>
     public TeamTactic Tactic { get; private set; }
 
+    /// <summary>The career being played, or null outside one.</summary>
+    public Career? Career { get; private set; }
+
     /// <summary>The item the stick is on.</summary>
     public int Cursor { get; private set; }
 
@@ -78,8 +99,12 @@ public sealed class MatchFlow
         MatchScreen.Start => Product.Name,
         MatchScreen.Paused => "Paused",
         MatchScreen.FullTime => _result,
+        MatchScreen.Career => "Career",
         _ => string.Empty
     };
+
+    /// <summary>Plain text between the heading and the menu, one string a line: only the career screen has any.</summary>
+    public IReadOnlyList<string> Lines { get; private set; } = [];
 
     /// <summary>
     /// The input the match may see. A button that was down while a menu was open stays the menu's until it is
@@ -97,6 +122,54 @@ public sealed class MatchFlow
         {
             Show(MatchScreen.Paused, seconds);
         }
+    }
+
+    /// <summary>
+    /// Opens the career: loads its file, or rolls one and saves it at once, so the squad shown is the squad kept. A
+    /// file that cannot be read as a career is left as it is, and the screen says so and offers only to leave.
+    /// </summary>
+    /// <param name="intoMatch">Goes straight into a match when the career opened, for demos and captured frames.</param>
+    /// <param name="seconds">The clock <see cref="Update"/> is given.</param>
+    public void OpenCareer(bool intoMatch = false, float seconds = 0f)
+    {
+        _tacticOutsideCareer = Tactic;
+        _careerProblem = null;
+        Career = null;
+        try
+        {
+            var isNew = !File.Exists(_careerPath);
+            Career = Career.LoadOrNew(_careerPath, _careerSeed);
+            if (isNew)
+            {
+                SaveCareer();
+            }
+        }
+        catch (InvalidDataException)
+        {
+            _careerProblem = "This file is not a career this version can read. It was left as it is:";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _careerProblem = "The career file could not be opened:";
+        }
+
+        Show(intoMatch && Career is not null ? MatchScreen.Playing : MatchScreen.Career, seconds);
+    }
+
+    /// <summary>
+    /// Finishes the career's match: the squad and coach develop from it and the career is saved. Call it once, when
+    /// the match ends and before the next <see cref="Update"/>, which shows the career again. Does nothing outside one.
+    /// </summary>
+    /// <inheritdoc cref="Career.AfterMatch" path="/param"/>
+    public void FinishCareerMatch(IReadOnlyList<PlayerSpells> spells, PlayerSpells court, TeamTactic tactic, CareerResult result)
+    {
+        if (Career is null)
+        {
+            return;
+        }
+
+        Career.AfterMatch(spells, court, tactic, result);
+        SaveCareer();
     }
 
     public void SetTactic(TeamTactic tactic)
@@ -129,7 +202,9 @@ public sealed class MatchFlow
         if (match.IsMatchOver && Screen is MatchScreen.Playing or MatchScreen.Paused)
         {
             _result = $"Full time   Home {match.HomeScore} - {match.AwayScore} Away";
-            Show(MatchScreen.FullTime, seconds);
+            // A career's own screen shows the result along with what the match did to the squad's plans.
+            Show(Career is null ? MatchScreen.FullTime : MatchScreen.Career, seconds);
+            _heldUntilSeconds = seconds + ResultHoldSeconds;
         }
         else if (pausePressed && Screen is MatchScreen.Playing or MatchScreen.Paused)
         {
@@ -161,7 +236,7 @@ public sealed class MatchFlow
         }
 
         chosen ??= pressed ? Cursor : null;
-        if (chosen is not int item || (Screen == MatchScreen.FullTime && seconds - _shownAtSeconds < ResultHoldSeconds))
+        if (chosen is not int item || seconds < _heldUntilSeconds)
         {
             return FlowEvent.None;
         }
@@ -175,6 +250,9 @@ public sealed class MatchFlow
         switch (Screen)
         {
             case MatchScreen.Start when item == 1:
+                OpenCareer(seconds: seconds);
+                return FlowEvent.None;
+            case MatchScreen.Start when item == 2:
                 Difficulty = Difficulty.All[(Difficulty.All.ToList().IndexOf(Difficulty) + 1) % Difficulty.All.Count];
                 SetLabels();
                 return FlowEvent.None;
@@ -185,9 +263,21 @@ public sealed class MatchFlow
                 Show(MatchScreen.Playing, seconds);
                 return FlowEvent.None;
             case MatchScreen.Start or MatchScreen.FullTime when item == 0:
+            case MatchScreen.Career when item == 0 && Career is not null:
                 Show(MatchScreen.Playing, seconds);
                 return FlowEvent.StartMatch;
+            case MatchScreen.Paused when Career is not null:
+                // A match left early is not played: it counts for nothing in the career.
+                Show(MatchScreen.Career, seconds);
+                return FlowEvent.LeaveMatch;
             default:
+                if (Screen == MatchScreen.Career)
+                {
+                    // The coach picked the tactic in the career; outside it the person's own choice is back.
+                    Career = null;
+                    Tactic = _tacticOutsideCareer;
+                }
+
                 Show(MatchScreen.Start, seconds);
                 return FlowEvent.LeaveMatch;
         }
@@ -197,7 +287,7 @@ public sealed class MatchFlow
     {
         Screen = screen;
         Cursor = 0;
-        _shownAtSeconds = seconds;
+        _heldUntilSeconds = 0f;
         SetLabels();
         if (IsMenuOpen)
         {
@@ -213,9 +303,45 @@ public sealed class MatchFlow
     {
         Menu.Labels = Screen switch
         {
-            MatchScreen.Start => ["Play", $"Difficulty: {Difficulty.Name}"],
+            MatchScreen.Start => ["Play", "Career", $"Difficulty: {Difficulty.Name}"],
+            MatchScreen.Career => Career is null ? ["Leave"] : ["Play", "Leave"],
             MatchScreen.FullTime => ["New match", "Leave match"],
             _ => ["Resume", .. Tactics.Select(tactic => tactic == Tactic ? $"Tactic: {tactic.Name} (on)" : $"Tactic: {tactic.Name}"), "Leave match"]
         };
+        Lines = Screen == MatchScreen.Career ? [.. CareerLines().Select(Drawable)] : [];
+    }
+
+    private IEnumerable<string> CareerLines()
+    {
+        if (Career is not null)
+        {
+            yield return string.Join("   ", Career.Lineup().Select((player, slot) => $"{SlotNames[slot]}: {player.Name}"));
+            yield return $"Coach's tactic: {Career.Coach.UsualTactic.Name}";
+            yield return Career.LastResult is { } last
+                ? $"Matches: {Career.MatchesPlayed}   Last result: Home {last.Scored} - {last.Conceded} Away"
+                : $"Matches: {Career.MatchesPlayed}";
+        }
+
+        if (_careerProblem is not null)
+        {
+            yield return _careerProblem;
+            yield return _careerPath;
+        }
+    }
+
+    /// <summary>The hosts' font has only printable ASCII and throws on anything else, and a file's names and a path can hold anything.</summary>
+    private static string Drawable(string line) => string.Concat(line.Select(character => character is >= ' ' and <= '~' ? character : '?'));
+
+    private void SaveCareer()
+    {
+        try
+        {
+            Career!.Save(_careerPath);
+            _careerProblem = null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _careerProblem = "The career could not be saved:";
+        }
     }
 }
