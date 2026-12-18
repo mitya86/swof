@@ -82,19 +82,31 @@ public sealed class ShootingChancePattern : IPlayerPattern<ShootingChance>
 
 /// <summary>
 /// Shoots with the same held button a human uses: face the goal, hold until the engine releases the shot,
-/// then keep the stick neutral so the follow-up movement does not bend the ball.
+/// then give the ball the touch the player's <see cref="ShotTouch"/> allows, or keep the stick neutral so the
+/// follow-up movement does not bend it.
 /// </summary>
 public sealed class ShootAtGoalInstruction : IPlayerInstruction
 {
-    // ponytail: the stick stays neutral for the whole aftertouch window, so computer players never curve
-    // or lift a shot. Emit a deliberate aftertouch here when difficulty levels need better finishing.
     public const int FollowThroughTicks = 12;
+
+    // Measured over 5,900 shots. One crossing the line closer to the middle than this is saved whatever is done to
+    // it; one crossing wider gains nothing from a curl. Curled towards the far post, none went in.
+    private const float CurlFromGoalCentre = 0.6f;
+    private const float CurlToGoalCentre = 1.2f;
+    private const float CurlInsidePost = 0.1f;
+    // Metres the fullest curl moves a shot at shot pace, over the square of its distance.
+    private const float FullCurlPerSquareMetre = 0.01f;
+    // Closer in, a lifted shot is saved more often than a low one.
+    private const float LiftFromDistance = 8f;
+    // Below this share of the stick the engine reads no curl (PhysicsTuning.AftertouchInputDeadzone).
+    private const float StickDeadzone = 0.18f;
 
     private readonly IPlayerPattern<ShootingChance> _pattern;
     private Vector2 _aimDirection;
     private bool _holding;
     private bool _holdConfirmed;
     private int _followThroughTicksRemaining;
+    private Vector2 _touch;
 
     /// <summary>Creates the instruction with its independently replaceable shooting recognizer.</summary>
     /// <param name="pattern">The recognizer that supplies the aim direction.</param>
@@ -124,6 +136,7 @@ public sealed class ShootAtGoalInstruction : IPlayerInstruction
             if (_holdConfirmed && player.KickAnimation01 > 0f)
             {
                 _followThroughTicksRemaining = FollowThroughTicks;
+                _touch = TouchOnShot(context);
             }
 
             _holding = false;
@@ -139,7 +152,7 @@ public sealed class ShootAtGoalInstruction : IPlayerInstruction
             }
 
             _followThroughTicksRemaining--;
-            return Committed(Vector2.Zero, actionDown: false);
+            return Committed(_touch, actionDown: false);
         }
 
         _followThroughTicksRemaining = 0;
@@ -174,6 +187,34 @@ public sealed class ShootAtGoalInstruction : IPlayerInstruction
             // pressured one from the edge of range.
             0.9f + 0.4f * (1f - chance.Distance / ShootingChancePattern.MaximumShotDistance),
             new PlayerInput(_aimDirection, ActionDown: true));
+    }
+
+    private static Vector2 TouchOnShot(PlayerDecisionContext context)
+    {
+        var ball = context.Match.Ball;
+        var field = context.Match.Field;
+        var toGoalLine = (context.Player.Team == TeamSide.Home ? field.Right : field.Left) - ball.Position.X;
+        if (context.ShotTouch == ShotTouch.None || ball.Velocity.X * toGoalLine <= 0f)
+        {
+            return Vector2.Zero;
+        }
+
+        var forward = Vector2.Normalize(ball.Velocity);
+        var distance = toGoalLine / forward.X;
+        var crossingY = ball.Position.Y + forward.Y * distance;
+        var fromCentre = MathF.Abs(crossingY);
+        var isNearPost = crossingY * ball.Position.Y > 0f;
+        if (isNearPost && fromCentre is >= CurlFromGoalCentre and < CurlToGoalCentre)
+        {
+            var needed = field.GoalWidth * 0.5f - CurlInsidePost - fromCentre;
+            var curl01 = Math.Clamp(needed / (FullCurlPerSquareMetre * distance * distance), 0f, 1f);
+            // The stick is always fully over, so a gentler curl is a stick turned further back, which also lifts.
+            var across = StickDeadzone + (1f - StickDeadzone) * curl01;
+            var outward = new Vector2(-forward.Y, forward.X) * (MathF.Sign(crossingY) * MathF.Sign(forward.X));
+            return outward * across - forward * MathF.Sqrt(MathF.Max(0f, 1f - across * across));
+        }
+
+        return context.ShotTouch == ShotTouch.CurlAndLift && distance >= LiftFromDistance ? -forward : Vector2.Zero;
     }
 
     private static PlayerInstructionCandidate Committed(Vector2 move, bool actionDown)

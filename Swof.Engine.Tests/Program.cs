@@ -126,6 +126,8 @@ var tests = new (string Name, Action Test)[]
     ("match plays two halves and then stays finished", MatchPlaysTwoHalvesAndThenStaysFinished),
     ("half-time interrupts live play cleanly", HalfTimeInterruptsLivePlayCleanly),
     ("computer carrier shoots from range and leaves the shot alone", ComputerCarrierShootsFromRangeAndLeavesTheShotAlone),
+    ("a computer curls a shot the goalkeeper can reach out towards the post", ComputerCurlsShotTowardsPost),
+    ("a computer lifts a shot from distance only at the touch that lifts", ComputerLiftsShotFromDistance),
     ("computer carrier does not shoot from distance or through a defender", ComputerCarrierDoesNotShootFromDistanceOrThroughDefender),
     ("computer presser slides at a carrier within reach", ComputerPresserSlidesAtCarrierWithinReach),
     ("a slide through the carrier's back is a foul and a free kick", SlideThroughCarriersBackIsFoul),
@@ -4449,6 +4451,80 @@ static void ComputerCarrierShootsFromRangeAndLeavesTheShotAlone()
     }
 }
 
+// A computer shot with nobody but the goalkeeper in the way and an opponent at his back: where the ball was going to cross the goal line as it
+// left the foot, and the ball two ticks later, before the goalkeeper has it.
+static (float StruckY, float EndY, float Spin, float VerticalVelocity) ShootWithTouch(TeamSide team, ShotTouch touch, float distance, float lateral)
+{
+    var setup = MatchEngine.CreateDefault(userControlledTeam: null);
+    var state = setup.State;
+    var attack = team == TeamSide.Home ? 1f : -1f;
+    var goalX = attack * state.Field.Right;
+    var shooter = state.Players.First(player => player.Team == team && player.Role == PlayerRole.Outfield);
+    foreach (var other in state.Players.Where(player => player.Role == PlayerRole.Outfield))
+    {
+        other.Position = new Vector2(-attack * 12f, other.Id - 5f);
+    }
+
+    shooter.Position = new Vector2(goalX - attack * distance, lateral);
+    // Somebody at his back, or from distance he would carry the ball closer first.
+    state.Players.First(player => player.Team != team && player.Role == PlayerRole.Outfield).Position =
+        shooter.Position + new Vector2(-attack * 1.8f, 0f);
+    GivePossession(setup, shooter);
+    var engine = new MatchEngine(state, setup.Tuning, userControlledTeam: null);
+    var computers = ComputerPlayerController.CreateDefault(engine.CurrentSnapshot);
+    computers.SetShotTouch(team, touch);
+    var nobody = new Dictionary<int, PlayerInput>();
+    void Step() => engine.StepTick(computers.CreateControlFrame(engine.CurrentSnapshot, nobody));
+    for (var tick = 0; tick < 60 && shooter.HasPossession; tick++)
+    {
+        Step();
+    }
+
+    Assert(!state.Ball.IsPossessed && state.Ball.Velocity.X * attack > 0f, $"{team} should have shot.");
+    var struckY = ProjectedYAtX(state.Ball, goalX);
+    Step();
+    var verticalVelocity = state.Ball.VerticalVelocity;
+    var spin = state.Ball.CurveSpinZ;
+    Step();
+    Step();
+    return (struckY, ProjectedYAtX(state.Ball, goalX), spin, verticalVelocity);
+}
+
+static void ComputerCurlsShotTowardsPost()
+{
+    foreach (var team in new[] { TeamSide.Home, TeamSide.Away })
+    {
+        foreach (var side in new[] { -1f, 1f })
+        {
+            var plain = ShootWithTouch(team, ShotTouch.None, 9f, side * 0.9f);
+            var curled = ShootWithTouch(team, ShotTouch.Curl, 9f, side * 0.9f);
+            Assert(plain.StruckY * side is > 0.6f and < 1.2f, $"{team}: the shot should start within the goalkeeper's reach: {plain.StruckY}.");
+            Assert(plain.Spin == 0f && curled.Spin != 0f, $"{team}: only the touch that curls should spin the ball.");
+            Assert(curled.EndY * side > plain.EndY * side + 0.05f, $"{team}: the curl should go out towards the nearer post: {plain.EndY} to {curled.EndY}.");
+            Assert(MathF.Abs(curled.EndY) < 1.5f, $"{team}: the curl should stay inside the post: {curled.EndY}.");
+        }
+
+        Assert(ShootWithTouch(team, ShotTouch.Curl, 9f, 2f).Spin == 0f, $"{team}: a shot already close to the post should be left alone.");
+        var farPost = ShootWithTouch(team, ShotTouch.Curl, 8f, 7f);
+        Assert(farPost is { StruckY: < -0.6f and > -1.2f, Spin: 0f }, $"{team}: a shot from the side at the far post should be left alone: {farPost.StruckY}.");
+        Assert(ShootWithTouch(team, ShotTouch.Curl, 9f, 0f).Spin == 0f, $"{team}: a shot down the middle should be left alone.");
+    }
+}
+
+static void ComputerLiftsShotFromDistance()
+{
+    foreach (var team in new[] { TeamSide.Home, TeamSide.Away })
+    {
+        var plain = ShootWithTouch(team, ShotTouch.None, 11f, 2f);
+        Assert(ShootWithTouch(team, ShotTouch.Curl, 11f, 2f) == plain, $"{team}: a touch that only curls should not lift.");
+        var lifted = ShootWithTouch(team, ShotTouch.CurlAndLift, 11f, 2f);
+        Assert(lifted.VerticalVelocity > plain.VerticalVelocity + 0.05f && lifted.Spin == 0f, $"{team}: a shot from distance should be lifted: {plain.VerticalVelocity} to {lifted.VerticalVelocity}.");
+        Assert(
+            ShootWithTouch(team, ShotTouch.CurlAndLift, 7f, 2f) == ShootWithTouch(team, ShotTouch.None, 7f, 2f),
+            $"{team}: a shot from close in should stay low.");
+    }
+}
+
 static void ComputerCarrierDoesNotShootFromDistanceOrThroughDefender()
 {
     var (farEngine, farComputers, farShooter) = CreateShootingChance(distanceFromGoalLine: 16f);
@@ -6348,6 +6424,9 @@ static void DifficultyChangesOpponentOnly()
 
     Assert(Difficulty.Easy.Squad(squad, TeamSide.Away).Skip(4).Zip(squad.Skip(4)).All(pair => pair.First.Speed < pair.Second.Speed || pair.Second.Speed == 0), "Easy opponents should be slower.");
     Assert(Difficulty.Normal.Squad(squad, TeamSide.Away).SequenceEqual(squad), "Normal should change nobody.");
+    Assert(
+        (Difficulty.Easy.OpponentShotTouch, Difficulty.Normal.OpponentShotTouch, Difficulty.Hard.OpponentShotTouch) == (ShotTouch.None, ShotTouch.Curl, ShotTouch.CurlAndLift),
+        "Each level should do more with a shot than the one below.");
 
     var match = MatchEngine.CreateDefault(startWithKickoff: true).CurrentSnapshot;
     var computers = ComputerPlayerController.CreateDefault(match);

@@ -13,8 +13,9 @@ public sealed class PlayerDecisionContext
     /// <param name="tactic">The tactic the player's team has been given; the high press when omitted.</param>
     /// <param name="habits">How this player tends to play; neutral when omitted.</param>
     /// <param name="traits">What kind of person this player is; neutral when omitted.</param>
+    /// <param name="shotTouch">What this player does with the stick after a shot; nothing when omitted.</param>
     /// <exception cref="InvalidOperationException">The player is not present in the snapshot.</exception>
-    public PlayerDecisionContext(MatchSnapshot match, int playerId, TeamTactic? tactic = null, PlayerHabits? habits = null, PlayerTraits? traits = null)
+    public PlayerDecisionContext(MatchSnapshot match, int playerId, TeamTactic? tactic = null, PlayerHabits? habits = null, PlayerTraits? traits = null, ShotTouch shotTouch = ShotTouch.None)
     {
         ArgumentNullException.ThrowIfNull(match);
 
@@ -22,6 +23,7 @@ public sealed class PlayerDecisionContext
         Tactic = tactic ?? TeamTactic.HighPress;
         Habits = habits ?? PlayerHabits.Neutral;
         Traits = traits ?? PlayerTraits.Neutral;
+        ShotTouch = shotTouch;
         Player = match.Players.FirstOrDefault(player => player.Id == playerId)
             ?? throw new InvalidOperationException($"Player {playerId} is not present in the match snapshot.");
     }
@@ -40,4 +42,7 @@ public sealed class PlayerDecisionContext
 
     /// <summary>Gets what kind of person this player is.</summary>
     public PlayerTraits Traits { get; }
+
+    /// <summary>Gets what this player does with the stick after a shot.</summary>
+    public ShotTouch ShotTouch { get; }
 }
