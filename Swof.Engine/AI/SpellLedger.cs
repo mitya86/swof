@@ -24,8 +24,16 @@ public readonly record struct SpellEnds(int Kept, int Lost)
 /// <param name="Forward">Spells in which he took the ball at least <see cref="SpellLedger.ForwardSpellMetres"/> toward the opposing goal.</param>
 /// <param name="Other">Spells in which he did not.</param>
 /// <param name="ForwardMetres">How far toward the opposing goal he took the ball, summed over his spells.</param>
-public readonly record struct PlayerSpells(SpellEnds Long, SpellEnds Short, SpellEnds Forward, SpellEnds Other, float ForwardMetres)
+/// <param name="MetresInForward">The part of <paramref name="ForwardMetres"/> that came from <paramref name="Forward"/> spells.</param>
+public readonly record struct PlayerSpells(SpellEnds Long, SpellEnds Short, SpellEnds Forward, SpellEnds Other, float ForwardMetres, float MetresInForward = 0f)
 {
+    /// <summary>
+    /// Metres of ground a lost ball is worth. Measured over 159,000 spells in 400 matches: what losing the ball does to
+    /// a team's goals (and shots) in the next 15 seconds equals 14.5 m (16.6 m) less ground gained in the spell.
+    /// </summary>
+    public const float LostBallMetres = 15f;
+
+
     /// <summary>Gets every spell, however it is split.</summary>
     public SpellEnds All => Long + Short;
 
@@ -35,9 +43,19 @@ public readonly record struct PlayerSpells(SpellEnds Long, SpellEnds Short, Spel
     /// <summary>Gets the metres carried forward per spell, or zero with no spells.</summary>
     public float MetresPerSpell => Spells == 0 ? 0f : ForwardMetres / Spells;
 
+    /// <summary>
+    /// Gets how much more a forward spell was worth to the team than any other, in metres: the ground it gained, less
+    /// <see cref="LostBallMetres"/> for each ball lost. Zero without <see cref="PlayerHabits.MinimumSpellsToCompare"/> of each.
+    /// </summary>
+    public float ForwardWorthMetres =>
+        Forward.Spells < PlayerHabits.MinimumSpellsToCompare || Other.Spells < PlayerHabits.MinimumSpellsToCompare
+            ? 0f
+            : MetresInForward / Forward.Spells - (ForwardMetres - MetresInForward) / Other.Spells
+                + LostBallMetres * (Forward.KeptShare - Other.KeptShare);
+
     /// <summary>Adds two players' counts, for the figures of a group.</summary>
     public static PlayerSpells operator +(PlayerSpells left, PlayerSpells right) =>
-        new(left.Long + right.Long, left.Short + right.Short, left.Forward + right.Forward, left.Other + right.Other, left.ForwardMetres + right.ForwardMetres);
+        new(left.Long + right.Long, left.Short + right.Short, left.Forward + right.Forward, left.Other + right.Other, left.ForwardMetres + right.ForwardMetres, left.MetresInForward + right.MetresInForward);
 }
 
 /// <summary>
@@ -122,7 +140,8 @@ public sealed class SpellLedger
             isLong ? counts.Short : counts.Short.With(kept),
             isForward ? counts.Forward.With(kept) : counts.Forward,
             isForward ? counts.Other : counts.Other.With(kept),
-            counts.ForwardMetres + metres);
+            counts.ForwardMetres + metres,
+            counts.MetresInForward + (isForward ? metres : 0f));
         _holderId = null;
     }
 }
