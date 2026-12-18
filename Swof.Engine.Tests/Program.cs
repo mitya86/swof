@@ -168,6 +168,7 @@ var tests = new (string Name, Action Test)[]
     ("a training session develops the squad and replays from its seed", TrainingSessionDevelopsSquad),
     ("a career develops after a match and is saved and loaded whole", CareerDevelopsAndIsSavedWhole),
     ("a career is opened from the start screen, shown between matches and left", CareerScreenBetweenMatches),
+    ("a career's players keep their names in whatever slot the coach puts them", CareerNamesReachTheMatch),
     ("a file that is not a career is refused on screen and left as it is", CareerScreenRefusesForeignFile),
     ("a short touch passes and a held touch shoots", ShortTouchPassesAndHeldTouchShoots),
     ("goalkeeper guards from inside its own area", GoalkeeperGuardsFromInsideOwnArea),
@@ -6233,6 +6234,49 @@ static void CareerScreenBetweenMatches()
         Assert(Choose(0, seconds: 103f) == FlowEvent.StartMatch, "Play should start a plain match.");
         FlowFrame(flow, match with { IsMatchOver = true }, seconds: 200f);
         Assert(flow.Screen == MatchScreen.FullTime, "A plain match should end on the plain result.");
+    }
+    finally
+    {
+        File.Delete(path);
+    }
+}
+
+static void CareerNamesReachTheMatch()
+{
+    static PlayerState[] Home(MatchEngine engine) => [.. engine.State.Players.Where(player => player.Team == TeamSide.Home && !player.IsGoalkeeper)];
+
+    Assert(new MatchFlow().Lineup is null, "Outside a career there should be no lineup.");
+    Assert(
+        Home(MatchEngine.CreateDefault()).Select(player => player.Name).SequenceEqual(["Mara", "Rook", "Vale", "Tavi"]),
+        "A match outside a career should keep its own names.");
+
+    var path = Path.Combine(Path.GetTempPath(), $"swof-career-names-{Environment.ProcessId}.json");
+    try
+    {
+        // The squad is told apart by name and attributes, and the coach moves at least one of them.
+        var career = Enumerable.Range(0, 50).Select(Career.New).First(career => !career.Lineup().SequenceEqual(career.Squad));
+        var moved = career.Squad.Where((player, slot) => career.Lineup()[slot] != player).First();
+        var json = System.Text.Json.Nodes.JsonNode.Parse(career.ToJson())!;
+        json["Squad"]![career.Squad.ToList().IndexOf(moved)]!["Name"] = "Jos\u00e9";
+        File.WriteAllText(path, json.ToJsonString());
+
+        var flow = new MatchFlow(careerPath: path);
+        flow.OpenCareer();
+        var lineup = flow.Lineup!;
+        var engine = MatchEngine.CreateDefault(
+            outfieldAttributes: [.. lineup.Select(player => player.Attributes), .. MatchEngine.DefaultSquad.Skip(4)],
+            homeNames: [.. lineup.Select(player => player.Name)]);
+        foreach (var player in career.Squad)
+        {
+            var name = player == moved ? "Jos?" : player.Name;
+            var onCourt = Home(engine).Single(other => other.Name == name);
+            Assert(onCourt.Attributes == player.Attributes, $"{name} should still be himself in the slot the coach gave him.");
+        }
+
+        Assert(
+            engine.CurrentSnapshot.Players[career.Lineup().ToList().IndexOf(moved)].Name == "Jos?",
+            "A host should be given a name its font can draw, in the slot the career screen shows.");
+        Assert(flow.Career!.Squad.Any(player => player.Name == "Jos\u00e9"), "The career should keep the name as it is spelled.");
     }
     finally
     {

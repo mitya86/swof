@@ -98,6 +98,9 @@ public sealed class MatchEngine
         new(4, 4, 4, 4, 4, 4, 4), PlayerAttributes.DefaultOutfield, new(15, 15, 15, 15, 15, 15, 15), PlayerAttributes.DefaultOutfield
     ];
 
+    /// <summary>What Home's outfielders are called when nobody names them, in the order of <see cref="DefaultSquad"/>.</summary>
+    private static readonly string[] DefaultHomeNames = ["Mara", "Rook", "Vale", "Tavi"];
+
     public static MatchEngine CreateDefault(
         PhysicsTuning? tuning = null,
         bool opponentMovementEnabled = true,
@@ -105,7 +108,8 @@ public sealed class MatchEngine
         int seed = 0,
         TeamSide? userControlledTeam = TeamSide.Home,
         bool startWithKickoff = false,
-        int userCount = 1)
+        int userCount = 1,
+        IReadOnlyList<string>? homeNames = null)
     {
         if (userCount is not (1 or 2))
         {
@@ -122,12 +126,18 @@ public sealed class MatchEngine
             throw new ArgumentException("Eight outfield attribute sets are required.", nameof(outfieldAttributes));
         }
 
+        var names = homeNames ?? DefaultHomeNames;
+        if (names.Count != 4)
+        {
+            throw new ArgumentException("Four Home outfield names are required.", nameof(homeNames));
+        }
+
         var players = new List<PlayerState>
         {
-            CreatePlayer(1, "Mara", 10, TeamSide.Home, FutsalOutfieldRole.Fixo, new Vector2(-12f, 0f), tuning, Azimuth.East, squad[0]),
-            CreatePlayer(2, "Rook", 6, TeamSide.Home, FutsalOutfieldRole.LeftAla, new Vector2(-7f, -5f), tuning, Azimuth.East, squad[1]),
-            CreatePlayer(3, "Vale", 8, TeamSide.Home, FutsalOutfieldRole.RightAla, new Vector2(-7f, 5f), tuning, Azimuth.East, squad[2]),
-            CreatePlayer(9, "Tavi", 9, TeamSide.Home, FutsalOutfieldRole.Pivo, new Vector2(-2.5f, 0f), tuning, Azimuth.East, squad[3]),
+            CreatePlayer(1, names[0], 10, TeamSide.Home, FutsalOutfieldRole.Fixo, new Vector2(-12f, 0f), tuning, Azimuth.East, squad[0]),
+            CreatePlayer(2, names[1], 6, TeamSide.Home, FutsalOutfieldRole.LeftAla, new Vector2(-7f, -5f), tuning, Azimuth.East, squad[1]),
+            CreatePlayer(3, names[2], 8, TeamSide.Home, FutsalOutfieldRole.RightAla, new Vector2(-7f, 5f), tuning, Azimuth.East, squad[2]),
+            CreatePlayer(9, names[3], 9, TeamSide.Home, FutsalOutfieldRole.Pivo, new Vector2(-2.5f, 0f), tuning, Azimuth.East, squad[3]),
             CreatePlayer(4, "Kade", 9, TeamSide.Away, FutsalOutfieldRole.Fixo, new Vector2(12f, 0f), tuning, Azimuth.West, squad[4]),
             CreatePlayer(5, "Neri", 7, TeamSide.Away, FutsalOutfieldRole.LeftAla, new Vector2(7f, 5f), tuning, Azimuth.West, squad[5]),
             CreatePlayer(6, "Sol", 11, TeamSide.Away, FutsalOutfieldRole.RightAla, new Vector2(7f, -5f), tuning, Azimuth.West, squad[6]),
