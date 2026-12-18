@@ -7,7 +7,7 @@ namespace Swof.Engine.AI;
 /// <param name="Name">The name shown to people.</param>
 /// <param name="OpponentSpeedChange">Added to the speed attribute of each opposing outfielder. Never above 0.</param>
 /// <param name="OpponentTactic">The opponent's usual tactic.</param>
-/// <param name="OpponentCoach">Whether the opponent has a coach that changes its tactic by the score.</param>
+/// <param name="OpponentCoach">Whether the opponent has a coach that changes its tactic by the score and the run of play.</param>
 public sealed record Difficulty(string Name, int OpponentSpeedChange, TeamTactic OpponentTactic, bool OpponentCoach)
 {
     public static Difficulty Easy { get; } = new("easy", -4, TeamTactic.HighPress, OpponentCoach: false);

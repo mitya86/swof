@@ -137,6 +137,8 @@ var tests = new (string Name, Action Test)[]
     ("a computer's kick-in taker in shooting range does not shoot", ComputerKickInTakerNearGoalDoesNotShoot),
     ("the second half is seen from the other end", SecondHalfIsSeenFromTheOtherEnd),
     ("a coach decides on a look and the team follows after a delay", CoachDecidesOnLookAndTeamFollowsAfterDelay),
+    ("the run of play counts shots and balls lost in the own half, and fades", RunOfPlayCountsShotsAndLossesAndFades),
+    ("a coach pushes up a team that is outplayed before it concedes", CoachReadsTheRunOfPlay),
     ("the same seed with coaches replays the same match", SameSeedWithCoachesReplaysSameMatch),
     ("computer presser does not slide through a carrier's back", ComputerPresserDoesNotSlideThroughCarriersBack),
     ("releasing the button without the ball does not steal it", ReleasingButtonWithoutBallDoesNotStealIt),
@@ -5555,6 +5557,102 @@ static void CoachDecidesOnLookAndTeamFollowsAfterDelay()
     Assert(computers.TacticNow(match, TeamSide.Away) == TeamTactic.PushUp, "A coached team that is losing should be given the coach's tactic.");
     Assert(computers.TacticNow(match, TeamSide.Home) == TeamTactic.HighPress, "A team with no coach should keep its tactic.");
     Assert(computers.CoachChanges == 1, "The controller should count the change.");
+}
+
+// The match with one more shot by a team, as a coach would see it.
+static MatchSnapshot WithShotBy(MatchSnapshot match, TeamSide team)
+{
+    var sequence = match.FeedbackEvents.Count == 0 ? 1 : match.FeedbackEvents[^1].Sequence + 1;
+    var shot = new GameplayFeedbackEvent(sequence, match.Tick, GameplayFeedbackType.ShotContact, null, team, Vector2.Zero, Vector2.UnitX, 1f);
+    return match with { FeedbackEvents = [.. match.FeedbackEvents, shot] };
+}
+
+static void RunOfPlayCountsShotsAndLossesAndFades()
+{
+    var engine = MatchEngine.CreateDefault();
+    MatchSnapshot HeldBy(int playerId, float x)
+    {
+        var player = engine.State.Players.Single(candidate => candidate.Id == playerId);
+        player.Position = new Vector2(x, 0f);
+        GivePossession(engine, player);
+        return MatchSnapshot.FromState(engine.State);
+    }
+
+    (float Home, float Away) After(params MatchSnapshot[] matches)
+    {
+        var home = new RunOfPlay(TeamSide.Home, memorySeconds: 60f);
+        var away = new RunOfPlay(TeamSide.Away, memorySeconds: 60f);
+        foreach (var match in matches)
+        {
+            home.Watch(match);
+            away.Watch(match);
+        }
+
+        Assert(MathF.Abs(home.Trouble + away.Trouble) < 0.0001f, "One team's trouble should be the other's comfort.");
+        return (home.Trouble, away.Trouble);
+    }
+
+    var homeDeep = HeldBy(1, -10f);
+    var homeHigh = HeldBy(1, 10f);
+    var awayDeep = HeldBy(4, 10f);
+    var awayHigh = HeldBy(4, -10f);
+    const float Loss = RunOfPlay.LossInOwnHalf;
+    Assert(After(homeDeep, awayHigh).Home == Loss, "Home losing the ball in its own half should count against it.");
+    Assert(After(homeHigh, awayDeep).Home == 0f, "A ball lost in the other team's half should not count.");
+    Assert(After(awayDeep, homeHigh).Away == Loss, "Away's own half is the other end.");
+    Assert(After(homeDeep, homeHigh).Home == 0f, "Keeping the ball should not count.");
+
+    var shot = WithShotBy(homeHigh, TeamSide.Away);
+    Assert(After(shot, shot, shot).Home == 1f, "A shot against should count once, however long the match remembers it.");
+    var faded = After(shot, shot with { ClockSeconds = shot.ClockSeconds + 60f }).Home;
+    Assert(MathF.Abs(faded - MathF.Exp(-1f)) < 0.0001f, $"After the length of the memory a shot should count about a third: {faded}.");
+}
+
+static void CoachReadsTheRunOfPlay()
+{
+    var plan = TacticByScore.ChaseAndHold(360f);
+    var usual = TeamTactic.HighPress;
+    var kickoff = MatchEngine.CreateDefault().CurrentSnapshot;
+    MatchSnapshot ShotsAgainstHome(MatchSnapshot match, int shots) =>
+        Enumerable.Range(0, shots).Aggregate(match, (seen, _) => WithShotBy(seen, TeamSide.Away));
+
+    // Level, but four shots to none: pushed up on the next look, after the delay.
+    var coach = new Coach(TeamSide.Home, plan);
+    var match = kickoff;
+    WatchFor(coach, usual, ref match, 1f);
+    match = ShotsAgainstHome(match, 4);
+    Assert(WatchFor(coach, usual, ref match, 13f) == usual && coach.IsOutplayed, "The run of play should wait for a look and the delay like the score.");
+    Assert(WatchFor(coach, usual, ref match, 2f) == TeamTactic.PushUp, "An outplayed team that is level should push up.");
+
+    // It does not go back at the first sign of relief, only once play is even.
+    match = WithShotBy(WithShotBy(match, TeamSide.Home), TeamSide.Home);
+    Assert(WatchFor(coach, usual, ref match, 16f) == TeamTactic.PushUp, "Having a little less of the worse of it should not change the coach's mind.");
+    match = WithShotBy(WithShotBy(match, TeamSide.Home), TeamSide.Home);
+    Assert(WatchFor(coach, usual, ref match, 16f) == usual && coach.Changes == 2, "Once play is even the team should go back to its usual tactic.");
+
+    // A new match forgets the last one.
+    match = ShotsAgainstHome(match, 8);
+    WatchFor(coach, usual, ref match, 16f);
+    Assert(coach.IsOutplayed, "Eight more shots against should read as being outplayed.");
+    match = kickoff;
+    Assert(WatchFor(coach, usual, ref match, 16f) == usual && !coach.IsOutplayed, "A new match should start with nothing seen.");
+
+    // Two shots to none is not enough, and the same four shots say nothing to the team that had them.
+    match = ShotsAgainstHome(kickoff, 2);
+    Assert(WatchFor(new Coach(TeamSide.Home, plan), usual, ref match, 16f) == usual, "Two shots against is no trend.");
+    match = ShotsAgainstHome(kickoff, 4);
+    Assert(WatchFor(new Coach(TeamSide.Away, plan), usual, ref match, 16f) == usual, "A team that is on top should play as usual.");
+
+    // Leading late: a team holding its lead waits, one that is outplayed does not sit back, and a coach who reads only the score does.
+    TeamTactic LeadingLate(Coach late, int shots)
+    {
+        var seen = ShotsAgainstHome(kickoff with { HomeScore = 1, ClockSeconds = 300f }, shots);
+        return WatchFor(late, usual, ref seen, 16f);
+    }
+
+    Assert(LeadingLate(new Coach(TeamSide.Home, plan), 0) == TeamTactic.HalfCourt, "A team leading late should wait.");
+    Assert(LeadingLate(new Coach(TeamSide.Home, plan), 5) == TeamTactic.PushUp, "A team leading late that is outplayed should not sit back.");
+    Assert(LeadingLate(new Coach(TeamSide.Home, plan) { TroubleToAct = float.PositiveInfinity }, 5) == TeamTactic.HalfCourt, "A coach who reads only the score should wait whatever the play.");
 }
 
 static void SameSeedWithCoachesReplaysSameMatch()
