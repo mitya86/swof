@@ -58,6 +58,9 @@ public sealed record PlayerHabits
     /// <summary>Patience gained for each unit by which long holds beat short ones for this player, more than for the court.</summary>
     public const float PatiencePerKeptShare = 0.1f;
 
+    /// <summary>Forward risk gained for each metre by which the player's forward spells were worth more than his others.</summary>
+    public const float RiskPerMetre = 0.0025f;
+
     /// <summary>The share of a habit's distance from neutral it gives up each match, so habits settle rather than run to a bound.</summary>
     public const float Settling = 0.05f;
 
@@ -66,6 +69,10 @@ public sealed record PlayerHabits
     /// kept the ball better than his quick releases, by more than they did for everyone on the court, he becomes more
     /// patient. Comparing a player with himself cancels his position on the court, and comparing that with the court
     /// cancels what is true of every player (a long hold is always riskier), leaving what his attributes make of it.
+    /// Forward risk he judges by his own spells alone: how much more his forward spells were worth than his others, ground
+    /// gained and balls lost together (<see cref="PlayerSpells.ForwardWorthMetres"/>). It is not compared with the court,
+    /// because that is zero on average and so makes half the players more careful, and a little less risk costs a team
+    /// about three times what a little more gains it.
     /// Each match also gives up a little of every habit's distance from neutral, so habits settle where the evidence
     /// and that pull balance.
     /// </summary>
@@ -75,9 +82,8 @@ public sealed record PlayerHabits
     /// <returns>The new habits, kept within their bounds.</returns>
     /// <remarks>
     /// Nothing here is random, so a career replays from its seeds.
-    /// ponytail: forward risk only settles and does not learn. Judged by the share kept alone, a forward carry always
-    /// looks worse than a safe pass, and teams that learned it that way lost goals; it learns once a spell's worth
-    /// counts the ground gained.
+    /// ponytail: a spell counts as forward by how it came out, so a forward run stopped within two metres counts against
+    /// the other spells. Count what the player set out to do if risk is ever seen to grow where it should not.
     /// </remarks>
     public PlayerHabits After(PlayerSpells own, PlayerSpells court, float rate = 1f)
     {
@@ -87,7 +93,7 @@ public sealed record PlayerHabits
         }
 
         var patience = CarryPatience + rate * (PatiencePerKeptShare * Edge(own.Long, own.Short, court.Long, court.Short) - Settling * (CarryPatience - 1f));
-        var risk = ForwardRisk - rate * Settling * ForwardRisk;
+        var risk = ForwardRisk + rate * (RiskPerMetre * own.ForwardWorthMetres - Settling * ForwardRisk);
         return new PlayerHabits(
             Math.Clamp(patience, MinimumCarryPatience, MaximumCarryPatience),
             Math.Clamp(risk, MinimumForwardRisk, MaximumForwardRisk));

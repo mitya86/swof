@@ -146,6 +146,7 @@ var tests = new (string Name, Action Test)[]
     ("habits outside their bounds are refused", HabitsOutsideBoundsAreRefused),
     ("the spell ledger counts how each spell ended", SpellLedgerCountsHowSpellsEnded),
     ("patience leans toward what kept the ball for the player and settles", HabitsLearnFromOwnSpells),
+    ("forward risk learns from the ground gained less the balls lost", ForwardRiskLearnsFromGroundGained),
     ("a player who fits his group develops and one who does not fades", PlayerDevelopsByFit),
     ("a nervous carrier passes sooner when a close match is in its second half", NervousCarrierRushesWhenItMatters),
     ("an undisciplined presser slides through the carrier's back", RecklessPresserSlidesThroughBack),
@@ -4666,6 +4667,7 @@ static void SpellLedgerCountsHowSpellsEnded()
     var held = ledger.Of(first.Id);
     Assert(held.Long == new SpellEnds(1, 0) && held.Forward == new SpellEnds(1, 0) && held.Spells == 1, $"A long forward spell that a team-mate took on should be kept, long and forward, got {held}.");
     Assert(MathF.Abs(held.ForwardMetres - 3f) < 0.01f, $"The spell should count the 3 m carried, got {held.ForwardMetres}.");
+    Assert(held.MetresInForward == held.ForwardMetres, $"The 3 m came from a forward spell, got {held.MetresInForward}.");
     var lost = ledger.Of(second.Id);
     Assert(lost.Short == new SpellEnds(0, 1) && lost.Other == new SpellEnds(0, 1), $"A short spell the other team ended should be lost, short and not forward, got {lost}.");
     Assert(ledger.Of(opponent.Id).Spells == 0, "A spell still running should not be counted yet.");
@@ -4698,6 +4700,34 @@ static void HabitsLearnFromOwnSpells()
     }
 
     Assert(habits.CarryPatience < PlayerHabits.MaximumCarryPatience, $"Habits should settle inside their bounds, got {habits.CarryPatience}.");
+}
+
+static void ForwardRiskLearnsFromGroundGained()
+{
+    // Ten forward spells and ten others, the others all kept and going nowhere.
+    static PlayerSpells Spells(int forwardKept, float metresEach) =>
+        new(new SpellEnds(5, 5), new SpellEnds(5, 5), new SpellEnds(forwardKept, 10 - forwardKept), new SpellEnds(10, 0), 10 * metresEach, 10 * metresEach);
+
+    // Judged by the share kept these look worse than staying put; the 6 m gained outweigh one ball lost in ten.
+    var pays = Spells(forwardKept: 9, metresEach: 6f);
+    Assert(MathF.Abs(pays.ForwardWorthMetres - (6f - PlayerSpells.LostBallMetres / 10f)) < 0.001f, $"Worth should be the ground gained less the balls lost, got {pays.ForwardWorthMetres}.");
+    var after = PlayerHabits.Neutral.After(pays, court: pays);
+    Assert(after.ForwardRisk > 0f, $"Forward carries that gain more than they lose should be done more, even where the whole court does the same, got {after.ForwardRisk}.");
+
+    // Half of them lost is more than 3 m each can make up for.
+    after = PlayerHabits.Neutral.After(Spells(forwardKept: 5, metresEach: 3f), court: pays);
+    Assert(after.ForwardRisk < 0f, $"Forward carries that lose more than they gain should be done less, got {after.ForwardRisk}.");
+
+    var few = new PlayerSpells(default, default, new SpellEnds(PlayerHabits.MinimumSpellsToCompare - 1, 0), new SpellEnds(10, 0), 30f, 30f);
+    Assert(PlayerHabits.Neutral.After(few, court: pays).ForwardRisk == 0f, "A few forward spells should teach nothing.");
+
+    var habits = PlayerHabits.Neutral;
+    for (var match = 0; match < 200; match++)
+    {
+        habits = habits.After(pays, court: pays);
+    }
+
+    Assert(habits.ForwardRisk is > 0.1f and < PlayerHabits.MaximumForwardRisk, $"Forward risk should settle inside its bounds, got {habits.ForwardRisk}.");
 }
 
 static void PlayerDevelopsByFit()

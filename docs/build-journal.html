@@ -91,6 +91,57 @@ td.num, th.num { text-align: right; }
     <!-- NEW-ENTRIES-HERE -->
     <article class="entry">
       <header>
+        <div class="meta"><span class="label">17 Dec 2026</span><span class="tag">Computer players</span><span class="label">pull request PRNUM</span></div>
+        <h3>Players learn when running forward pays</h3>
+      </header>
+      <div class="part-block">
+        <p class="label">What it does</p>
+        <ul>
+          <li>A computer player has two habits: how long he keeps the ball, and how much he risks carrying it forward. Until now only the first learned from his matches. Now both do, in a career and in training.</li>
+        </ul>
+      </div>
+      <div class="part-block decision">
+        <p class="label">Decisions</p>
+        <ul>
+          <li><strong>Count the ground, not only the ball.</strong> A run forward loses the ball more often than a safe pass, so counting only "did we keep it" taught players to stop running. Each spell on the ball is now worth the metres it gained, less 15 for a lost ball.</li>
+          <li><strong>The 15 is measured.</strong> Over 159,000 spells in 400 matches, losing the ball changed the goals of the next 15 seconds as much as 14.5 m less ground gained.</li>
+          <li><strong>A player is compared with himself, not with the others.</strong> That comparison is what sank the two earlier attempts: half the players are always below average, so half were taught to be more careful, and care is expensive.</li>
+        </ul>
+      </div>
+      <div class="part-block">
+        <p class="label">The numbers</p>
+        <div class="tablewrap"><table>
+          <thead><tr><th>Forward risk given to one whole team</th><th class="num">Goals a match, change</th></tr></thead>
+          <tbody>
+            <tr><td>&minus;0.20</td><td class="num">&minus;2.20</td></tr>
+            <tr><td>&minus;0.05</td><td class="num">&minus;0.60</td></tr>
+            <tr><td>0 (the default)</td><td class="num">0</td></tr>
+            <tr><td>+0.05</td><td class="num">+0.21</td></tr>
+            <tr><td>+0.20</td><td class="num">+0.60</td></tr>
+            <tr><td>+0.40</td><td class="num">+0.74</td></tr>
+          </tbody>
+        </table></div>
+        <ul>
+          <li>600 matches a row, each figure good to about 0.09. After 40 matches of learning, a team does 0.57 goals a match better on average over six squads (from &minus;0.14 to +1.08). With the old rule the same six lost 0.09.</li>
+        </ul>
+      </div>
+      <div class="part-block">
+        <p class="label">What the lesson is</p>
+        <ul>
+          <li>Most of what players learn is the same for all of them: the computer goes forward too little to begin with. Whether every computer player should start bolder is a change to how the whole game plays, so it is left as a question for you (issue <code>swof-dfi</code>).</li>
+        </ul>
+      </div>
+      <div class="part-block">
+        <p class="label">Not exercised</p>
+        <ul>
+          <li>Nobody has played a career long enough to see it. A career squad now improves more than before, and its opponents do not learn, so a long career may become too easy.</li>
+          <li>The figures come from computer teams only, not from a match with a person in it.</li>
+          <li>Ordinary play is untouched: 100 computer matches are identical to before, line by line.</li>
+        </ul>
+      </div>
+    </article>
+    <article class="entry">
+      <header>
         <div class="meta"><span class="label">17 Dec 2026</span><span class="tag">Career</span><span class="label">pull request 56</span></div>
         <h3>A career you can reach from the start screen</h3>
       </header>
