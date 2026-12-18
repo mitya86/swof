@@ -31,8 +31,11 @@ public sealed class MatchState
     /// <summary>The foul rule for slides, kept here so computer players read the same rule the engine applies.</summary>
     public SlideFoulRule SlideFoul { get; set; } = SlideFoulRule.Off;
 
-    /// <summary>The player standing over a kickoff, kick-in, corner or free kick that has not been kicked yet.</summary>
+    /// <summary>The player standing over a restart that has not been kicked yet.</summary>
     public int? RestartTakerId { get; set; }
+
+    /// <summary>Which restart <see cref="RestartTakerId"/> is standing over.</summary>
+    public RestartKind UntakenRestart { get; set; }
 
     public FieldDimensions Field { get; }
     public IReadOnlyList<PlayerState> Players { get; }
