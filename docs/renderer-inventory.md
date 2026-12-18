@@ -88,7 +88,7 @@ Always on, whatever the mode: the white ring on the player with the ball, the ye
 All text is built in code; there is no table of strings to translate.
 
 - **HUD**: fouls, `HOME`, score, `AWAY`, fouls; the clock; the active player's number and name.
-- **Banner**: `HALF-TIME`, `GOAL`, `KICK-IN`, `CORNER`, `FREE KICK`, `PENALTY`, `10 M KICK`, `GOAL CLEARANCE`, with ` - HOME` or ` - AWAY`, and `FOUR SECONDS` in front when the count ran out.
+- **Banner**: `HALF-TIME`, `GOAL`, `KICK-IN`, `CORNER`, `FREE KICK`, `INDIRECT FREE KICK`, `PENALTY`, `10 M KICK`, `GOAL CLEARANCE`, with ` - HOME` or ` - AWAY`, and in front `FOUR SECONDS` when the count ran out or `BACK-PASS` when a goalkeeper played a ball he may not.
 - **Menus** (from `Swof.Engine/MatchFlow.cs`): heading `SWOF`, `Career`, `Paused`, or `Full time   Home 2 - 1 Away`; items `Play`, `Career`, `Leave`, `Difficulty: normal`, `Resume`, `Tactic: high press` (and `half court`, `push up`, with ` (on)`), `Leave match`, `New match`.
 - **Career screen** (`MatchFlow.Lines`, added 17 Dec 2026), centred between the heading and the items: `Fixo: Dani   Left ala: Caio   Right ala: Fabio   Pivo: Ari`, `Coach's tactic: high press`, `Matches: 1   Last result: Home 2 - 1 Away`. When the file is refused or cannot be saved, a sentence saying so and the file's path. The engine replaces characters the font lacks with `?`.
 - **Notices**: tactic changed, game feel mode, fullscreen, debug HUD, camera feedback, tuning reloaded, audio unavailable, and once at launch `Both teams active: support runs and structured marking`.

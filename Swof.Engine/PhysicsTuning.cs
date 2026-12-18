@@ -57,7 +57,7 @@ public sealed record PhysicsTuning
     public float GoalkeeperHeldBallForwardOffset { get; init; } = 0.35f;
     /// <summary>Delay before a computer-controlled goalkeeper distributes the ball.</summary>
     public int GoalkeeperAiDistributionDelayTicks { get; init; } = 45;
-    /// <summary>Safety timeout before a user-controlled goalkeeper auto-distributes.</summary>
+    /// <summary>The four-second count: a goalkeeper still holding the ball after this gives away an indirect free kick.</summary>
     public int GoalkeeperUserDistributionTimeoutTicks { get; init; } = 240;
     /// <summary>Playing time per half on the stopped clock. A match is two halves.</summary>
     public float HalfLengthSeconds { get; init; } = 180f;

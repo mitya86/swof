@@ -68,9 +68,13 @@ coherent while making the role immediately readable.
 
 - Saves currently resolve as catches. Parry direction, spills, dives, animation
   choice, and shot-versus-hand outcome scoring are not implemented yet.
-- The engine does not yet track the last deliberate touch, so the back-pass and
-  direct-throw-in handling restrictions cannot be enforced correctly.
-- Goal kicks are classified as restarts but are not yet playable restart states.
+- The four-second count and the rule against playing the ball twice are enforced
+  (`AwardIndirectFreeKickAgainst`): after releasing the ball a goalkeeper may not play it
+  again until an opponent has touched it. The engine does not track whether a touch was
+  deliberate, so any team-mate's touch counts, and handling a *first* back-pass or a
+  kick-in from a team-mate is not punished.
+- A goal clearance puts the ball in the goalkeeper's hands; it is played like any held
+  ball, under the same count.
 - The keeper guard target is positional and deterministic; it does not yet predict
   crossing trajectories, close down one-on-ones, or coordinate with defenders.
 - Official state is architecturally separate, but referee movement, collision

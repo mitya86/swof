@@ -170,6 +170,7 @@ internal sealed class MatchRenderer : IDisposable
                     RestartKind.KickIn => "KICK-IN",
                     RestartKind.Corner => "CORNER",
                     RestartKind.FreeKick => "FREE KICK",
+                    RestartKind.IndirectFreeKick => "INDIRECT FREE KICK",
                     RestartKind.Penalty => "PENALTY",
                     RestartKind.TenMetreKick => "10 M KICK",
                     RestartKind.GoalClearance => "GOAL CLEARANCE",
@@ -182,6 +183,10 @@ internal sealed class MatchRenderer : IDisposable
             if (snapshot.LastEvent.Type == MatchEventType.FourSeconds)
             {
                 restartText = "FOUR SECONDS  " + restartText;
+            }
+            else if (snapshot.LastEvent.Type == MatchEventType.GoalkeeperBackPass)
+            {
+                restartText = "BACK-PASS  " + restartText;
             }
 
             var size = font.MeasureString(restartText);
