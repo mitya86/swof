@@ -3,6 +3,11 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Swof.Engine.AI;
 
+/// <summary>The score of a career's match.</summary>
+/// <param name="Scored">The squad's goals.</param>
+/// <param name="Conceded">The other team's goals.</param>
+public sealed record CareerResult(int Scored, int Conceded);
+
 /// <summary>
 /// A squad of four outfielders and their coach, kept from match to match: after each match the squad develops from
 /// how it played, the coach remembers how his tactic did, and the squad trains once. Saved to a file between launches.
@@ -21,19 +26,34 @@ public sealed class Career
     private static readonly string[] Names =
         ["Ari", "Bento", "Caio", "Dani", "Edu", "Fabio", "Gil", "Hugo", "Ivo", "Joao", "Kiko", "Leo", "Max", "Nuno", "Rui", "Teo"];
 
-    private Career(int seed, int matchesPlayed, IReadOnlyList<SquadPlayer> squad, CoachModel coach)
+    private Career(int seed, int matchesPlayed, IReadOnlyList<SquadPlayer> squad, CoachModel coach, CareerResult? lastResult = null)
     {
         Seed = seed;
         MatchesPlayed = matchesPlayed;
         Squad = squad;
         Coach = coach;
+        LastResult = lastResult;
     }
+
+    /// <summary>
+    /// Gets where a person's career is kept when no file is named: beside the physics tuning, in the folder the system
+    /// gives each user for application data (on a phone, the app's own). The folder is not looked for here, because
+    /// asking for one that is not there yet gives an empty path; <see cref="Save"/> makes it.
+    /// </summary>
+    public static string DefaultPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
+        // A folder on disk, not the product's name on purpose: a rename must not lose a saved career.
+        "SWOF",
+        "career.json");
 
     /// <summary>Gets the seed the career was rolled from; with the matches played it chooses each training session.</summary>
     public int Seed { get; }
 
     /// <summary>Gets how many matches the career has finished.</summary>
     public int MatchesPlayed { get; private set; }
+
+    /// <summary>Gets how the last match ended, or null before the first one and in files written before it was kept.</summary>
+    public CareerResult? LastResult { get; private set; }
 
     /// <summary>Gets the four outfielders in the slots (fixo, left ala, right ala, pivo) they last played.</summary>
     public IReadOnlyList<SquadPlayer> Squad { get; private set; }
@@ -69,13 +89,15 @@ public sealed class Career
     /// <param name="spells">Each lineup player's spells, in lineup order.</param>
     /// <param name="court">Every outfielder's spells in the match added together.</param>
     /// <param name="tactic">The tactic the match was started with.</param>
-    /// <param name="goalDifference">The squad's goals minus the other team's.</param>
-    public void AfterMatch(IReadOnlyList<PlayerSpells> spells, PlayerSpells court, TeamTactic tactic, int goalDifference)
+    /// <param name="result">The score.</param>
+    public void AfterMatch(IReadOnlyList<PlayerSpells> spells, PlayerSpells court, TeamTactic tactic, CareerResult result)
     {
+        ArgumentNullException.ThrowIfNull(result);
         var played = Development.After(Lineup(), spells, court, Coach);
-        Coach.Record(tactic, goalDifference);
+        Coach.Record(tactic, result.Scored - result.Conceded);
         Squad = Training.Session(played, Coach, unchecked(Seed * 7919 + MatchesPlayed));
         MatchesPlayed++;
+        LastResult = result;
     }
 
     /// <summary>Loads the career at <paramref name="path"/>, or rolls a new one from <paramref name="seed"/> when there is no file.</summary>
@@ -107,7 +129,8 @@ public sealed class Career
                 Coach.Insight,
                 Coach.Temperament,
                 Coach.Asks,
-                [.. CoachModel.Tactics.Select(tactic => new TacticFile(tactic.Name, Coach.ResultsWith(tactic).Matches, Coach.ResultsWith(tactic).GoalDifference))])),
+                [.. CoachModel.Tactics.Select(tactic => new TacticFile(tactic.Name, Coach.ResultsWith(tactic).Matches, Coach.ResultsWith(tactic).GoalDifference))]),
+            LastResult),
         JsonOptions);
 
     /// <summary>Reads a career from JSON.</summary>
@@ -131,7 +154,16 @@ public sealed class Career
             throw new InvalidDataException($"A career file must be version {FileVersion} with four players and a coach.");
         }
 
-        var coach = new CoachModel(file.Coach.Insight, file.Coach.Temperament, file.Coach.Asks);
+        CoachModel coach;
+        try
+        {
+            coach = new CoachModel(file.Coach.Insight, file.Coach.Temperament, file.Coach.Asks);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new InvalidDataException("The career file's coach is out of range.", exception);
+        }
+
         foreach (var result in file.Coach.Results)
         {
             var tactic = CoachModel.Tactics.FirstOrDefault(tactic => tactic.Name == result.Tactic)
@@ -139,7 +171,7 @@ public sealed class Career
             coach.Restore(tactic, result.Matches, result.GoalDifference);
         }
 
-        return new Career(file.Seed, file.MatchesPlayed, file.Squad, coach);
+        return new Career(file.Seed, file.MatchesPlayed, file.Squad, coach, file.LastResult);
     }
 
     /// <summary>A file keeps what rebuilds each object, not what is worked out from it (effective attributes and the like).</summary>
@@ -157,7 +189,7 @@ public sealed class Career
         }
     }
 
-    private sealed record CareerFile(int Version, int Seed, int MatchesPlayed, SquadPlayer[] Squad, CoachFile Coach);
+    private sealed record CareerFile(int Version, int Seed, int MatchesPlayed, SquadPlayer[] Squad, CoachFile Coach, CareerResult? LastResult = null);
 
     private sealed record CoachFile(float Insight, float Temperament, PlayerHabits Asks, TacticFile[] Results);
 

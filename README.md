@@ -17,7 +17,7 @@ This repository starts a clean .NET 5v5 futsal engine inspired by one-button arc
 - Direction immediately after shot contact: bend sideways, drive forward, or loft backward relative to the shot.
 - P, or the pause button in the top-right corner: open the pause menu to resume, change tactic, or leave the match. T or gamepad Y also cycles the team's tactic (High Press, Half Court, Push Up).
 - R or gamepad Start: skip the short pause before a restart. Play resumes on its own after about a second.
-- A match is two three-minute halves on a stopped clock (`HalfLengthSeconds` in the tuning). The host opens on a start screen (Play / Difficulty). After full time, a result screen offers a new match or a return to the start screen.
+- A match is two three-minute halves on a stopped clock (`HalfLengthSeconds` in the tuning). The host opens on a start screen (Play / Career / Difficulty). After full time, a result screen offers a new match or a return to the start screen.
 - F1: reload the persisted physics-tuning profile.
 - F2: cycle between dry, connected, and arcade action feedback for direct comparison.
 - F3: toggle the compact match HUD and full diagnostic HUD.
@@ -29,7 +29,7 @@ For repeatable presentation captures, the MonoGame host also accepts
 `--feedback=dry|connected|arcade` and `--demo-action=pass|shot`. These launch-only
 options play one deterministic input sequence and do not alter normal controls.
 
-A career run is started with `--career=<path>`. The host loads or creates a squad and coach at that file, and it develops and saves them at each full time.
+Career on the start screen keeps a squad and its coach from match to match. Its screen shows the squad in the coach's slots, his tactic and the last result, and offers Play and Leave; at each full time the squad develops and the career is saved. The file is `SWOF/career.json` in the user's application data folder (`~/Library/Application Support` on macOS, `~/.local/share` on Linux, `%LOCALAPPDATA%` on Windows). `--career=<path>` plays the career in another file. A file the game cannot read as a career is refused with a message and left as it is.
 
 ## MVP Behaviors
 
@@ -44,7 +44,7 @@ A career run is started with `--career=<path>`. The host loads or creates a squa
 - Possession, dribbling, loose ball movement, kicking, and simple tackling.
 - Goal detection.
 - Kick-ins, corners and goal clearances awarded against the team that last touched the ball, resuming automatically. The taker is placed on the spot and opponents are moved back 5 m; the match clock stops while the ball is out.
-- Start, pause, and full-time menus, plus an optional career mode that keeps a squad and coach between launches.
+- Start, pause, and full-time menus, plus a career mode that keeps a squad and coach between launches.
 
 ## Simulation And Rendering
 

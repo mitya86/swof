@@ -31,7 +31,7 @@ Scope: `Swof.Game` (`MatchRenderer.cs`, `PitchSurface.cs`, `RenderPrimitives.cs`
 | 10 | Restart banner | dark box, yellow text | While the ball is out of play |
 | 11 | Touch stick | ring and knob, translucent white | Only while a finger holds it |
 | 12 | Touch button mark | ring | Only while a finger holds it |
-| 13 | Pause button, or the open menu | square with two bars; or a dim over everything, a heading and one box per item | The match keeps being drawn under an open menu, including under the start screen |
+| 13 | Pause button, or the open menu | square with two bars; or a dim over everything, a heading, on the career screen two to five lines of plain text, and one box per item | The match keeps being drawn under an open menu, including under the start screen |
 
 Layers 1 to 6 are clipped to the game view. Officials exist in the snapshot and are never drawn.
 
@@ -89,14 +89,15 @@ All text is built in code; there is no table of strings to translate.
 
 - **HUD**: fouls, `HOME`, score, `AWAY`, fouls; the clock; the active player's number and name.
 - **Banner**: `HALF-TIME`, `GOAL`, `KICK-IN`, `CORNER`, `FREE KICK`, `PENALTY`, `10 M KICK`, `GOAL CLEARANCE`, with ` - HOME` or ` - AWAY`, and `FOUR SECONDS` in front when the count ran out.
-- **Menus** (from `Swof.Engine/MatchFlow.cs`): heading `SWOF`, `Paused`, or `Full time   Home 2 - 1 Away`; items `Play`, `Difficulty: normal`, `Resume`, `Tactic: high press` (and `half court`, `push up`, with ` (on)`), `Leave match`, `New match`.
+- **Menus** (from `Swof.Engine/MatchFlow.cs`): heading `SWOF`, `Career`, `Paused`, or `Full time   Home 2 - 1 Away`; items `Play`, `Career`, `Leave`, `Difficulty: normal`, `Resume`, `Tactic: high press` (and `half court`, `push up`, with ` (on)`), `Leave match`, `New match`.
+- **Career screen** (`MatchFlow.Lines`, added 17 Dec 2026), centred between the heading and the items: `Fixo: Dani   Left ala: Caio   Right ala: Fabio   Pivo: Ari`, `Coach's tactic: high press`, `Matches: 1   Last result: Home 2 - 1 Away`. When the file is refused or cannot be saved, a sentence saying so and the file's path. The engine replaces characters the font lacks with `?`.
 - **Notices**: tactic changed, game feel mode, fullscreen, debug HUD, camera feedback, tuning reloaded, audio unavailable, and once at launch `Both teams active: support runs and structured marking`.
 - **Debug HUD** (F3): two lines of state and a key guide.
 
 ## 8. Where a new look plugs in
 
-- **One door.** `MatchRenderer.Draw(snapshot, font, …, settings, touchControls, pauseMenu, selectedItem, heading)` is called from one place. A new renderer that takes the same things can replace it without touching the engine.
-- **What it is given.** The snapshot (court, players, ball, scores, fouls, clock, last event, feedback events), the touch controls' current stick and button points, and the menu's labels and boxes.
+- **One door.** `MatchRenderer.Draw(snapshot, font, …, settings, touchControls, pauseMenu, selectedItem, heading, lines)` is called from one place. A new renderer that takes the same things can replace it without touching the engine.
+- **What it is given.** The snapshot (court, players, ball, scores, fouls, clock, last event, feedback events), the touch controls' current stick and button points, and the menu's heading, lines of text, labels and boxes.
 - **Layout the engine owns.** The pause button, the menu boxes and the stick radius are sized in `Swof.Engine/PauseMenu.cs` and `TouchControls.cs` as fractions of the screen, because touches are tested against the same boxes. Moving them means changing them there, not in the renderer.
 - **Time lives in the drawing.** Effects age, the camera settles and run cycles advance inside `Draw`, on real frame time. They keep moving while a menu is open and the match is frozen.
 - **The renderer decides some presentation itself**: which banner text fits the last event, the HUD's wording and clock, standing versus running, and when a ball trail ends.
@@ -105,6 +106,8 @@ All text is built in code; there is no table of strings to translate.
 ## 9. What the snapshot knows that nothing draws
 
 Officials, the period, each player's futsal role, the last event's place and its sentence (for example "Free kick to Home."), and the strength of each feedback event.
+
+The career's players have names, but a match still calls Home's players Mara, Rook, Vale and Tavi: the names are not passed to the engine.
 
 ## 10. Oddities to settle during the rework
 
