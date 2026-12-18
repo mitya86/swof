@@ -19,6 +19,9 @@ var tests = new (string Name, Action Test)[]
     ("goalkeeper catches a low shot across a simulation tick", GoalkeeperCatchesSweptLowShot),
     ("goalkeeper does not catch a ball above reachable height", GoalkeeperDoesNotCatchHighBall),
     ("user aims but cannot move goalkeeper during distribution", UserAimsButCannotMoveGoalkeeperDuringDistribution),
+    ("a goalkeeper does not aim behind him", GoalkeeperDoesNotAimBehindHim),
+    ("a goalkeeper who collects a ball behind him turns forward", GoalkeeperCollectingBehindHimTurnsForward),
+    ("a goalkeeper does not throw to a team-mate in front of his own goal", GoalkeeperDoesNotThrowToMateInOwnGoalmouth),
     ("computer goalkeeper selects a defender and distributes without stealing team control", ComputerGoalkeeperSelectsDefenderAndDistributes),
     ("match with no user team treats both goalkeepers alike", MatchWithNoUserTeamTreatsBothGoalkeepersAlike),
     ("goalkeeper holding the ball four seconds gives an indirect free kick", GoalkeeperHoldingFourSecondsGivesIndirectFreeKick),
@@ -593,6 +596,84 @@ static void UserAimsButCannotMoveGoalkeeperDuringDistribution()
     Assert(engine.State.Ball.PossessorId is null, "A quick action tap should distribute the held ball.");
     Assert(engine.State.Ball.Velocity.Y > 0f, "Distribution should follow the direction selected while holding the ball.");
     Assert(engine.State.ActivePlayer.Role == PlayerRole.Outfield, "Control should return to an outfield player after distribution.");
+}
+
+static void GoalkeeperDoesNotAimBehindHim()
+{
+    foreach (var stick in new[] { new Vector2(-1f, 0f), new Vector2(-1f, 1f), new Vector2(-1f, -1f) })
+    {
+        var engine = MatchEngine.CreateDefault();
+        var goalkeeper = CatchBallWithHomeGoalkeeper(engine);
+        engine.StepTick(new PlayerInput(Vector2.UnitY, ActionDown: false));
+        Assert(goalkeeper.Facing == Azimuth.South, "Test setup: square of him is a throw he may aim.");
+
+        // The stick goes behind him, and the button is held past a tap.
+        for (var tick = 0; tick < engine.Tuning.TapPassMaxTicks + 10 && goalkeeper.HasPossession; tick++)
+        {
+            Assert(goalkeeper.Facing == Azimuth.South, $"Aimed at {stick}, he should keep his last aim, got {goalkeeper.Facing}.");
+            engine.StepTick(new PlayerInput(stick, ActionDown: true));
+        }
+
+        Assert(!goalkeeper.HasPossession, "Test setup: he should have thrown the ball.");
+        Assert(engine.State.Ball.Velocity.X > -0.001f, $"Aimed at {stick}, he threw at his own goal line: {engine.State.Ball.Velocity}.");
+    }
+}
+
+static void GoalkeeperCollectingBehindHimTurnsForward()
+{
+    foreach (var team in new[] { TeamSide.Home, TeamSide.Away })
+    {
+        var engine = MatchEngine.CreateDefault();
+        var goalkeeper = engine.State.Players.Single(player => player.Team == team && player.IsGoalkeeper);
+        var forward = team == TeamSide.Home ? 1f : -1f;
+        ClearPossession(engine);
+        engine.State.Ball.Position = goalkeeper.Position - new Vector2(0.5f * forward, 0f);
+        engine.State.Ball.Height = 0f;
+
+        engine.StepTick(PlayerControlFrame.Empty);
+
+        Assert(goalkeeper.HasPossession, "Test setup: he should have collected the ball.");
+        Assert(
+            goalkeeper.Facing == (team == TeamSide.Home ? Azimuth.East : Azimuth.West),
+            $"{team}'s goalkeeper should turn up the court with the ball, got {goalkeeper.Facing}.");
+    }
+}
+
+static void GoalkeeperDoesNotThrowToMateInOwnGoalmouth()
+{
+    // Only one team-mate is in range: between the goalkeeper and the net, or behind him but wide of it.
+    foreach (var team in new[] { TeamSide.Home, TeamSide.Away })
+    {
+        foreach (var wide in new[] { false, true })
+        {
+            var engine = MatchEngine.CreateDefault();
+            var state = engine.State;
+            var goalkeeper = state.Players.Single(player => player.Team == team && player.IsGoalkeeper);
+            var forward = team == TeamSide.Home ? 1f : -1f;
+            ClearPossession(engine);
+            goalkeeper.Position = new Vector2(-forward * 17.5f, 0f);
+            state.Ball.Position = goalkeeper.Position + new Vector2(0.5f * forward, 0f);
+            state.Ball.Height = 0f;
+            engine.StepTick(PlayerControlFrame.Empty);
+            Assert(goalkeeper.HasPossession, "Test setup: he should have the ball.");
+            var mate = state.Players.First(player => player.Team == team && !player.IsGoalkeeper);
+            foreach (var other in state.Players.Where(player => !player.IsGoalkeeper))
+            {
+                other.Position = new Vector2(forward * 17.5f, other.Id - 5f);
+            }
+
+            mate.Position = goalkeeper.Position + new Vector2(-forward * 1.5f, wide ? 6f : 0.5f);
+            for (var tick = 0; tick < engine.Tuning.GoalkeeperAiDistributionDelayTicks + 1 && goalkeeper.HasPossession; tick++)
+            {
+                engine.StepTick(team == TeamSide.Home ? new PlayerInput(Vector2.Zero, ActionDown: tick == 0) : PlayerInput.Empty);
+            }
+
+            Assert(!goalkeeper.HasPossession, "Test setup: he should have released the ball.");
+            Assert(
+                state.Ball.Velocity.X * forward > 0f != wide,
+                $"{team}, team-mate wide of the goal: {wide}. He threw {state.Ball.Velocity}.");
+        }
+    }
 }
 
 static void ComputerGoalkeeperSelectsDefenderAndDistributes()
