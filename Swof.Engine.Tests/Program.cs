@@ -25,6 +25,7 @@ var tests = new (string Name, Action Test)[]
     ("computer goalkeeper releases the ball inside the count", ComputerGoalkeeperReleasesInsideTheCount),
     ("goalkeeper may not play the ball again before an opponent touches it", GoalkeeperMayNotPlayBallAgainBeforeOpponentTouches),
     ("indirect free kick straight into the goal does not count", IndirectFreeKickStraightIntoGoalDoesNotCount),
+    ("a goal cannot be scored straight from a kick-in", KickInStraightIntoGoalDoesNotCount),
     ("a computer taker passes an indirect free kick", ComputerTakerPassesIndirectFreeKick),
     ("pressed carrier in its own half does not carry toward its own goal", PressedCarrierInOwnHalfDoesNotCarryTowardOwnGoal),
     ("computer carrier turns a quarter at a time", ComputerCarrierTurnsAQuarterAtATime),
@@ -993,6 +994,76 @@ static void IndirectFreeKickStraightIntoGoalDoesNotCount()
             state.LastEvent.Type == expected && state.AwayScore == (touched ? 1 : 0),
             $"Touched by a team-mate first: {touched}. Expected {expected}, got {state.LastEvent}.");
         Assert(touched || state.LastEvent.Restart == RestartKind.GoalClearance, "Straight in is the defending team's clearance.");
+    }
+}
+
+static void KickInStraightIntoGoalDoesNotCount()
+{
+    // Into each goal, untouched or off a team-mate, an opponent or the goalkeeper in that goal.
+    foreach (var intoOwnGoal in new[] { false, true })
+    {
+        foreach (var touchedBy in new int?[] { null, 3, 5, intoOwnGoal ? 7 : 8 })
+        {
+            var field = FieldDimensions.Default;
+            var goalX = intoOwnGoal ? field.Left : field.Right;
+            var side = MathF.Sign(goalX);
+            // From here a diagonal kick goes through the middle of the goal.
+            var engine = PutBallOut(TeamSide.Away, new Vector2(goalX + side * field.Top, field.Top - 1f));
+            var state = engine.State;
+            var taker = state.Players.Single(player => player.HasPossession);
+            Assert(
+                state.LastEvent is { Restart: RestartKind.KickIn, Team: TeamSide.Home } && taker.Id is not 3,
+                $"Test setup: expected a Home kick-in taken by anyone but 3, got {state.LastEvent} and {taker.Id}.");
+            StepMany(engine, PlayerInput.Empty, engine.Tuning.RestartDelayTicks + 1);
+            for (var tick = 0; tick < 60 && taker.HasPossession; tick++)
+            {
+                KeepOthersAway();
+                engine.StepTick(new PlayerControlFrame(new Dictionary<int, PlayerInput>
+                {
+                    [taker.Id] = new(new Vector2(side, 1f), ActionDown: true),
+                }));
+            }
+
+            Assert(!taker.HasPossession, "Test setup: the taker should have shot.");
+            if (touchedBy is int id)
+            {
+                var velocity = state.Ball.Velocity;
+                GivePossession(engine, state.Players.Single(player => player.Id == id));
+                engine.StepTick(PlayerControlFrame.Empty);
+                ClearPossession(engine);
+                state.Ball.Position = new Vector2(goalX - side, 0f);
+                state.Ball.Velocity = velocity;
+            }
+
+            for (var tick = 0; tick < 240 && !state.IsBallOutOfPlay; tick++)
+            {
+                KeepOthersAway();
+                engine.StepTick(PlayerControlFrame.Empty);
+            }
+
+            var what = $"Into his own goal: {intoOwnGoal}, touched by: {touchedBy?.ToString() ?? "nobody"}";
+            if (touchedBy is null)
+            {
+                Assert(state is { HomeScore: 0, AwayScore: 0 }, $"{what}. It should not count, got {state.LastEvent}.");
+                var (restart, team) = intoOwnGoal ? (RestartKind.Corner, TeamSide.Away) : (RestartKind.GoalClearance, TeamSide.Away);
+                Assert(state.LastEvent.Restart == restart && state.LastEvent.Team == team, $"{what}. Expected a {restart}, got {state.LastEvent}.");
+            }
+            else
+            {
+                Assert(
+                    (state.HomeScore, state.AwayScore) == (intoOwnGoal ? (0, 1) : (1, 0)),
+                    $"{what}. It should count, got {state.LastEvent}.");
+            }
+
+            // Nobody in the way: this is about the rule, not the save.
+            void KeepOthersAway()
+            {
+                foreach (var other in state.Players.Where(player => player.Id != taker.Id))
+                {
+                    other.Position = new Vector2(-side * 10f, other.Id - 5f);
+                }
+            }
+        }
     }
 }
 

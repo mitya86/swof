@@ -29,8 +29,8 @@ public sealed class MatchEngine
     // A penalty or 10 m kick: the taker stays on the spot and everyone else waits behind the ball.
     private int? _spotKickTakerId;
     private Vector2 _restartWallInward;
-    // Set while an indirect free kick has been kicked and nobody else has touched the ball: a goal does not count.
-    private bool _indirectKickUntouched;
+    // Set while a kick-in or indirect free kick has been kicked and nobody else has touched the ball: a goal does not count.
+    private bool _restartNotToScoreUntouched;
     // The team whose goalkeeper has released the ball and may not play it again until an opponent has touched it.
     private TeamSide? _goalkeeperBarredTeam;
     private float _dribbleRisk;
@@ -420,7 +420,7 @@ public sealed class MatchEngine
         }
 
         State.LastEvent = MatchEvent.None;
-        _indirectKickUntouched &= !State.Ball.IsPossessed;
+        _restartNotToScoreUntouched &= !State.Ball.IsPossessed;
         if (State.LastTouchTeam != _goalkeeperBarredTeam)
         {
             _goalkeeperBarredTeam = null;
@@ -1412,7 +1412,8 @@ public sealed class MatchEngine
         _aftertouchBasisForward = SafeNormalize(State.Ball.Velocity, direction);
         _aftertouchBasisRight = new Vector2(-_aftertouchBasisForward.Y, _aftertouchBasisForward.X);
 
-        _indirectKickUntouched = State.RestartTakerId == player.Id && State.UntakenRestart == RestartKind.IndirectFreeKick;
+        _restartNotToScoreUntouched = State.RestartTakerId == player.Id
+            && State.UntakenRestart is RestartKind.IndirectFreeKick or RestartKind.KickIn;
         if (wasGoalkeeperDistribution)
         {
             _goalkeeperPossessionTicks = 0;
@@ -1888,7 +1889,7 @@ public sealed class MatchEngine
             return;
         }
 
-        _indirectKickUntouched = false;
+        _restartNotToScoreUntouched = false;
         State.Ball.Velocity = slideDirection * Tuning.SlideLooseBallDeflectSpeedPerTick;
         State.LastTouchTeam = slider.Team;
         _ballCollectionCooldownTicks = Math.Max(_ballCollectionCooldownTicks, 2);
@@ -2222,8 +2223,8 @@ public sealed class MatchEngine
 
         if (ball.Position.X < field.Left || ball.Position.X > field.Right)
         {
-            // Straight in from an indirect free kick is no goal: the ball has gone out over the goal line.
-            if (ball.Position.Y >= field.GoalTop && ball.Position.Y <= field.GoalBottom && !_indirectKickUntouched)
+            // Straight in from a kick-in or an indirect free kick is no goal: the ball has gone out over the goal line.
+            if (ball.Position.Y >= field.GoalTop && ball.Position.Y <= field.GoalBottom && !_restartNotToScoreUntouched)
             {
                 var scoringTeam = ball.Position.X > field.Right ? TeamSide.Home : TeamSide.Away;
                 if (scoringTeam == TeamSide.Home)
@@ -2410,7 +2411,7 @@ public sealed class MatchEngine
 
         _restartWallTicks = 0;
         _spotKickTakerId = null;
-        _indirectKickUntouched = false;
+        _restartNotToScoreUntouched = false;
         _goalkeeperBarredTeam = null;
         State.IsBallOutOfPlay = true;
         State.RestartTicksRemaining = Tuning.RestartDelayTicks;
