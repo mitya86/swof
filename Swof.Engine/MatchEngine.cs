@@ -150,6 +150,7 @@ public sealed class MatchEngine
             // which the scenarios are built on. Home takes it because Away takes the second half's.
             // ponytail: play starts at once, with no stoppage or prompt before the first kickoff.
             engine.ResetForKickoff(TeamSide.Home);
+            engine.UpdateUntakenRestart();
             engine.CurrentSnapshot = MatchSnapshot.FromState(engine.State);
             engine.PreviousSnapshot = engine.CurrentSnapshot;
         }
@@ -299,7 +300,17 @@ public sealed class MatchEngine
         ValidateControlFrame(frame);
         PreviousSnapshot = CurrentSnapshot;
         SimulateTick(frame);
+        // Again after the tick, so a taker's first decision already knows that this is a restart.
+        UpdateUntakenRestart();
         CurrentSnapshot = MatchSnapshot.FromState(State);
+    }
+
+    private void UpdateUntakenRestart()
+    {
+        State.RestartTakerId = _restartWallTicks > 0
+            ? State.Players.FirstOrDefault(player => player.HasPossession && player.Team == _restartWallTeam)?.Id
+            : null;
+        State.UntakenRestart = State.RestartTakerId is null ? RestartKind.None : _restartWallKind;
     }
 
     private void SimulateTick(PlayerControlFrame frame)
@@ -366,14 +377,12 @@ public sealed class MatchEngine
             }
         }
 
-        State.RestartTakerId = _restartWallTicks > 0 && _spotKickTakerId is null
-            ? State.Players.FirstOrDefault(player => player.HasPossession && player.Team == _restartWallTeam)?.Id
-            : null;
+        UpdateUntakenRestart();
         foreach (var playerId in frame.PlayerIds)
         {
             var controlledPlayer = State.Players.Single(player => player.Id == playerId);
             // A restart is kicked, not run in: until the ball is played the taker stands and the stick only aims.
-            var takesRestart = State.RestartTakerId == controlledPlayer.Id;
+            var takesRestart = State.RestartTakerId == controlledPlayer.Id && _spotKickTakerId is null;
             var standing = controlledPlayer.Position;
             var aimed = controlledPlayer.Facing;
             var move = frame.GetInputOrEmpty(playerId).NormalizedMove;
@@ -584,8 +593,8 @@ public sealed class MatchEngine
         return releasedBallThisTick;
     }
 
-    // ponytail: teams do not change ends at half-time and there is no extra time or
-    // penalty shoot-out; add them with competition modes.
+    // The teams change ends as a turn of the view only (MatchSnapshot.AsSeen): Home defends the west goal all match.
+    // ponytail: no penalty shoot-out; add it with competition modes.
     private void EndPeriod()
     {
         if (State.Period >= 2)
@@ -1717,9 +1726,9 @@ public sealed class MatchEngine
         _ballCollectionCooldownTicks = Math.Max(_ballCollectionCooldownTicks, 2);
     }
 
-    // ponytail: every foul is a direct free kick where it happened, also inside the penalty area
-    // (no penalty kick). Accumulated fouls, the 10 m kick, cards, advantage and contact away from
-    // the ball are not modelled; add them once this one rule has been playtested.
+    // A foul gives a direct free kick where it happened, a penalty inside the penalty area, and a 10 m kick
+    // from a team's sixth of the half. There are no cards and no advantage, by decision.
+    // ponytail: contact away from the ball is never a foul; add it if playtesting asks for it.
     private void AwardFreeKick(PlayerState fouled, PlayerState fouler)
     {
         fouler.SlideTicksRemaining = 0;

@@ -127,6 +127,9 @@ var tests = new (string Name, Action Test)[]
     ("a foul in the area is a penalty with everyone else behind the ball", FoulInAreaIsPenalty),
     ("the sixth foul of a half is a 10 m kick and the count starts again at half-time", SixthFoulOfHalfIsTenMetreKick),
     ("a computer taker shoots a penalty and a 10 m kick in time", ComputerTakerShootsSpotKicksInTime),
+    ("a computer taker shoots a free kick in range with an open line", ComputerTakerShootsFreeKickInRange),
+    ("a computer taker passes a free kick out of range or blocked", ComputerTakerPassesFreeKickOutOfRangeOrBlocked),
+    ("a computer's kick-in taker in shooting range does not shoot", ComputerKickInTakerNearGoalDoesNotShoot),
     ("the second half is seen from the other end", SecondHalfIsSeenFromTheOtherEnd),
     ("a coach decides on a look and the team follows after a delay", CoachDecidesOnLookAndTeamFollowsAfterDelay),
     ("the same seed with coaches replays the same match", SameSeedWithCoachesReplaysSameMatch),
@@ -4145,25 +4148,93 @@ static void ComputerTakerShootsSpotKicksInTime()
              {
                  (new Vector2(14.8f, 0.5f), 0, RestartKind.Penalty),
                  (new Vector2(5f, 0.5f), 5, RestartKind.TenMetreKick),
+                 (new Vector2(13f, 6f), 5, RestartKind.TenMetreKick),
+                 // Beside the goal line the goal is nearly side-on: no shooting chance in open play.
+                 (new Vector2(18.5f, 9f), 5, RestartKind.TenMetreKick),
              })
     {
         var engine = MatchEngine.CreateDefault(userControlledTeam: TeamSide.Away);
         engine.State.AwayFouls = fouls;
         AwayFoulsHomeCarrierAt(at, engine);
+        Assert(engine.State.LastEvent.Restart == kind, $"Expected {kind}, got {engine.State.LastEvent.Restart}.");
+        AssertTakerShootsAtGoal(engine, $"{kind} at {at}");
+    }
+}
+
+static void ComputerTakerShootsFreeKickInRange()
+{
+    var at = new Vector2(9.6f, 3f);
+    var engine = AwayFoulsHomeCarrierAt(at);
+    Assert(engine.State.LastEvent.Restart == RestartKind.FreeKick, $"Expected a free kick, got {engine.State.LastEvent.Restart}.");
+    ClearTheWayToAwaysGoal(engine);
+    AssertTakerShootsAtGoal(engine, $"free kick at {at}");
+}
+
+static void ComputerTakerPassesFreeKickOutOfRangeOrBlocked()
+{
+    foreach (var (at, blocked) in new[] { (new Vector2(2f, 3f), false), (new Vector2(9.6f, 3f), true) })
+    {
+        var engine = AwayFoulsHomeCarrierAt(at);
         var state = engine.State;
-        Assert(state.LastEvent.Restart == kind, $"Expected {kind}, got {state.LastEvent.Restart}.");
-        var taker = state.Players.Single(player => player.HasPossession);
-        var computers = ComputerPlayerController.CreateDefault(engine.CurrentSnapshot);
-        var shot = false;
-        for (var tick = 0; tick < engine.Tuning.RestartDelayTicks + engine.Tuning.RestartProtectionTicks + 5 && !shot; tick++)
+        ClearTheWayToAwaysGoal(engine);
+        if (blocked)
         {
-            engine.StepTick(PlayerInput.Empty, computers);
-            Assert(state.LastEvent.Type != MatchEventType.FourSeconds, $"A computer taker should not run out the count at a {kind}.");
-            shot = !taker.HasPossession;
+            state.Players.First(player => player.Team == TeamSide.Away && !player.IsGoalkeeper && player.Id != state.ActivePlayerId)
+                .Position = new Vector2(15.2f, 1.4f);
         }
 
-        Assert(shot && state.Ball.Velocity.X > 0f, $"A computer taker should kick a {kind} at the goal.");
+        var (shots, passes) = PlayRestartToTheKick(engine);
+        Assert(shots == 0 && passes == 1, $"A free kick at {at} (blocked: {blocked}) should be passed, got {shots} shots and {passes} passes.");
     }
+}
+
+static void ComputerKickInTakerNearGoalDoesNotShoot()
+{
+    // In range and in front of Home's goal, with an opponent as near as allowed: in open play this player shoots.
+    var engine = PutBallOut(TeamSide.Home, new Vector2(FieldDimensions.Default.Left + 6f, FieldDimensions.Default.Top - 1f));
+    foreach (var other in engine.State.Players.Where(player => player.Team == TeamSide.Home && !player.IsGoalkeeper))
+    {
+        other.Position = new Vector2(other.Id == 2 ? -11f : 5f, other.Id == 2 ? -5f : other.Id - 5f);
+    }
+
+    var (shots, passes) = PlayRestartToTheKick(engine);
+    Assert(shots == 0 && passes == 1, $"A kick-in in shooting range is passed, got {shots} shots and {passes} passes.");
+}
+
+static void ClearTheWayToAwaysGoal(MatchEngine engine)
+{
+    foreach (var other in engine.State.Players.Where(player => player.Team == TeamSide.Away && !player.IsGoalkeeper))
+    {
+        other.Position = new Vector2(-5f, other.Id - 5f);
+    }
+}
+
+// Runs a computer's restart until its taker has kicked the ball, and counts the kicks by kind.
+static (int Shots, int Passes) PlayRestartToTheKick(MatchEngine engine)
+{
+    var state = engine.State;
+    var computers = ComputerPlayerController.CreateDefault(engine.CurrentSnapshot);
+    var taker = state.Players.Single(player => player.HasPossession);
+    var (shots, passes) = (0, 0);
+    for (var tick = 0; tick < engine.Tuning.RestartDelayTicks + engine.Tuning.RestartProtectionTicks + 5 && taker.HasPossession; tick++)
+    {
+        engine.StepTick(PlayerInput.Empty, computers);
+        Assert(state.LastEvent.Type != MatchEventType.FourSeconds, "A computer taker should not run out the count.");
+        shots += state.FeedbackEvents.Count(feedback => feedback.Type == GameplayFeedbackType.ShotContact);
+        passes += state.FeedbackEvents.Count(feedback => feedback.Type == GameplayFeedbackType.PassContact);
+    }
+
+    return (shots, passes);
+}
+
+static void AssertTakerShootsAtGoal(MatchEngine engine, string what)
+{
+    var (shots, passes) = PlayRestartToTheKick(engine);
+    Assert(shots == 1 && passes == 0, $"A computer should shoot the {what}, got {shots} shots and {passes} passes.");
+    var (ball, field) = (engine.State.Ball, engine.State.Field);
+    Assert(ball.Velocity.X > 0.0001f, $"The {what} should go towards the goal line.");
+    var crossing = ball.Position.Y + ball.Velocity.Y * (field.Right - ball.Position.X) / ball.Velocity.X;
+    Assert(MathF.Abs(crossing) < field.GoalWidth / 2f, $"The {what} should go between the posts, crosses at {crossing}.");
 }
 
 static void ComputerPresserDoesNotSlideThroughCarriersBack()

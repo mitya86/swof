@@ -91,6 +91,52 @@ td.num, th.num { text-align: right; }
     <!-- NEW-ENTRIES-HERE -->
     <article class="entry">
       <header>
+        <div class="meta"><span class="label">17 Dec 2026</span><span class="tag">Play</span><span class="label">pull request 58</span></div>
+        <h3>The computer shoots its free kicks, penalties and 10 m kicks</h3>
+      </header>
+      <div class="part-block">
+        <p class="label">What was built</p>
+        <ul>
+          <li><strong>Free kicks.</strong> A computer taker now shoots a direct free kick when it has the range (12 m) and the open line it would shoot from in open play. Otherwise it passes as before.</li>
+          <li><strong>Penalties and 10 m kicks.</strong> The computer always shoots these, from wherever they are given.</li>
+          <li><strong>Kick-ins, corners and kickoffs</strong> are still passed, never shot.</li>
+        </ul>
+      </div>
+      <div class="part-block decision">
+        <p class="label">Decisions</p>
+        <ul>
+          <li><strong>The game now remembers which restart it is.</strong> It used to forget the moment play resumed, so the only safe rule was "never shoot a restart". The taker now knows the kind from its first decision.</li>
+          <li><strong>A set kick at goal is not weighed against a pass.</strong> In open play a shot competes with a pass and a run. At a free kick in range with nobody in the way, it simply shoots.</li>
+          <li><strong>A fault found on the way.</strong> The task said the computer passes its penalties. It did not: it already shot them, and the 10 m kick from the mark too. But a 10 m kick given from beside the goal line, where the goal is nearly side-on, was never taken at all: the computer stood there until the four seconds ran out and lost the ball. Now it shoots, aiming on the diagonal, because the nearest of the eight facings ran along the line and past the goal.</li>
+        </ul>
+      </div>
+      <div class="part-block">
+        <p class="label">Measured</p>
+        <ul>
+          <li><strong>Computers were still shooting kick-ins.</strong> Over 400 matches with equal teams the old code shot 579 of about 21,300 kick-ins, about one and a half a match, on the single decision before the taker knew it was a restart. Now it is none.</li>
+          <li><strong>So shots fell,</strong> from 12.8 to 11.6 a match, by about as many as the kick-ins that are no longer shot. Goals did not fall: 2.5 before, 2.7 now.</li>
+          <li><strong>Set kicks at goal are rare.</strong> In the same 400 matches there were 357 free kicks and 12 of them were shot; most fouls happen far from goal. There was one penalty.</li>
+          <li><strong>The teams stay level:</strong> 155 home wins to 150 in those 400 matches. An earlier 400 leaned to Home, 165 to 128, where the old code gave 144 to 152, so I ran the second set to find out whether it was chance.</li>
+        </ul>
+      </div>
+      <div class="part-block">
+        <p class="label">What the lesson is</p>
+        <ul>
+          <li>The entry "The computer kicks its restarts" said a computer never shoots a kick-in. That was wrong, and its test passed because the kick-in stood 20 cm outside shooting range. A test for "never" has to stand where it would otherwise happen.</li>
+          <li>In futsal a foul near the goal is worth something only if the kick that follows is a threat. Until now a foul on a computer attacker 10 m out cost the defender nothing but a pass.</li>
+        </ul>
+      </div>
+      <div class="part-block">
+        <p class="label">Not exercised</p>
+        <ul>
+          <li>Nobody has watched a computer free kick, penalty or 10 m kick in the running game.</li>
+          <li>The goalkeeper is still not held on its line at a penalty, and the computer does not vary its penalties: it aims at the side the goalkeeper has left.</li>
+          <li>Team-mates do not make runs or set up a move at a free kick, and the defending team builds no wall beyond the 5 m it is held at.</li>
+        </ul>
+      </div>
+    </article>
+    <article class="entry">
+      <header>
         <div class="meta"><span class="label">17 Dec 2026</span><span class="tag">Computer players</span><span class="label">pull request 57</span></div>
         <h3>Players learn when running forward pays</h3>
       </header>

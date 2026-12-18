@@ -27,11 +27,15 @@ public sealed class ShootingChancePattern : IPlayerPattern<ShootingChance>
         var player = context.Player;
         if (context.Match.IsBallOutOfPlay
             || player.Role != PlayerRole.Outfield
-            || !player.HasPossession
-            // A restart is passed to a team-mate.
-            // ponytail: that includes a free kick, which may be shot. Tell the kinds apart once the computer has
-            // free-kick play; the snapshot does not say which restart this is after play resumes.
-            || context.Match.RestartTakerId == player.Id)
+            || !player.HasPossession)
+        {
+            return false;
+        }
+
+        // Of the restarts only a direct free kick, a penalty and a 10 m kick are shot; the rest go to a team-mate.
+        var restart = context.Match.RestartTakerId == player.Id ? context.Match.UntakenRestart : RestartKind.None;
+        var isSpotKick = restart is RestartKind.Penalty or RestartKind.TenMetreKick;
+        if (restart is not (RestartKind.None or RestartKind.FreeKick) && !isSpotKick)
         {
             return false;
         }
@@ -39,8 +43,10 @@ public sealed class ShootingChancePattern : IPlayerPattern<ShootingChance>
         var field = context.Match.Field;
         var goalX = player.Team == TeamSide.Home ? field.Right : field.Left;
         var distance = Vector2.Distance(player.Position, new Vector2(goalX, 0f));
-        if (distance > MaximumShotDistance
-            || MathF.Abs(goalX - player.Position.X) < distance * MinimumGoalFacingCosine)
+        // A penalty or 10 m kick is shot from wherever it is given: there is nobody in the way and nothing better to do.
+        if (!isSpotKick
+            && (distance > MaximumShotDistance
+                || MathF.Abs(goalX - player.Position.X) < distance * MinimumGoalFacingCosine))
         {
             return false;
         }
@@ -51,7 +57,7 @@ public sealed class ShootingChancePattern : IPlayerPattern<ShootingChance>
             ? 0f
             : goalkeeper.Position.Y > 0f ? -AimOffsetFromGoalCentre : AimOffsetFromGoalCentre;
         var aimPoint = new Vector2(goalX, aimY);
-        var isBlocked = context.Match.Players.Any(candidate =>
+        var isBlocked = !isSpotKick && context.Match.Players.Any(candidate =>
             candidate.Team != player.Team
             && candidate.Role == PlayerRole.Outfield
             && SafePossessionPattern.DistanceToSegment(candidate.Position, player.Position, aimPoint)
@@ -61,7 +67,15 @@ public sealed class ShootingChancePattern : IPlayerPattern<ShootingChance>
             return false;
         }
 
-        match = new ShootingChance(Vector2.Normalize(aimPoint - player.Position), distance);
+        var aim = aimPoint - player.Position;
+        if (isSpotKick && MathF.Abs(aim.Y) > MathF.Abs(aim.X))
+        {
+            // Beside the goal line the nearest of the eight facings runs along the line, and a kick that way never
+            // turns into the goal. The diagonal does: the engine brings it inside the posts.
+            aim = new Vector2(MathF.Sign(aim.X), MathF.Sign(aim.Y));
+        }
+
+        match = new ShootingChance(Vector2.Normalize(aim), distance);
         return true;
     }
 }
@@ -147,6 +161,12 @@ public sealed class ShootAtGoalInstruction : IPlayerInstruction
 
         _aimDirection = chance.AimDirection;
         _holding = true;
+        if (context.Match.RestartTakerId == player.Id)
+        {
+            // A set kick at goal is not weighed against a pass.
+            return Committed(_aimDirection, actionDown: true);
+        }
+
         return new PlayerInstructionCandidate(
             PlayerInstructionKind.ShootAtGoal,
             PlayerInstructionPriorityBand.TacticalOpportunity,
