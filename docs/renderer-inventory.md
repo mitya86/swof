@@ -81,7 +81,7 @@ The engine raises seven events; each becomes a short burst that lives 0.72 s. Th
 
 **Players react.** For 0.34 s after a pass, shot, change of possession, tackle or catch, the other players within 18 m turn part of the way toward it and lean a little.
 
-Always on, whatever the mode: the white ring on the player with the ball, the yellow ring, chevron and name tag on the active player, the wind-up squash and kick stretch.
+Always on, whatever the mode: the white ring on the player with the ball, the yellow ring, chevron and name tag on the active player (with `--two-players` each person's player has them, the second person's in pale blue, a stand-in colour; the HUD names the one on or nearest the ball in that person's colour), the wind-up squash and kick stretch.
 
 ## 7. Words on screen
 
@@ -91,7 +91,7 @@ All text is built in code; there is no table of strings to translate.
 - **Banner**: `HALF-TIME`, `GOAL`, `KICK-IN`, `CORNER`, `FREE KICK`, `INDIRECT FREE KICK`, `PENALTY`, `10 M KICK`, `GOAL CLEARANCE`, with ` - HOME` or ` - AWAY`, and in front `FOUR SECONDS` when the count ran out or `BACK-PASS` when a goalkeeper played a ball he may not.
 - **Menus** (from `Swof.Engine/MatchFlow.cs`): heading `SWOF`, `Career`, `Paused`, or `Full time   Home 2 - 1 Away`; items `Play`, `Career`, `Leave`, `Difficulty: normal`, `Resume`, `Tactic: high press` (and `half court`, `push up`, with ` (on)`), `Leave match`, `New match`.
 - **Career screen** (`MatchFlow.Lines`, added 17 Dec 2026), centred between the heading and the items: `Fixo: Dani   Left ala: Caio   Right ala: Fabio   Pivo: Ari`, `Coach's tactic: high press`, `Matches: 1   Last result: Home 2 - 1 Away`. When the file is refused or cannot be saved, a sentence saying so and the file's path. The engine replaces characters the font lacks with `?`.
-- **Notices**: tactic changed, game feel mode, fullscreen, debug HUD, camera feedback, tuning reloaded, audio unavailable, and once at launch `Both teams active: support runs and structured marking`.
+- **Notices**: tactic changed, game feel mode, fullscreen, debug HUD, camera feedback, tuning reloaded, audio unavailable, and once at launch `Both teams active: support runs and structured marking` (with `--two-players` a line saying who has which controls instead).
 - **Debug HUD** (F3): two lines of state and a key guide.
 
 ## 8. Where a new look plugs in

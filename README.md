@@ -15,6 +15,7 @@ This repository starts a clean .NET 5v5 futsal engine inspired by one-button arc
 - Arrow keys, WASD, D-pad, left stick, or drag on the left half of the screen: move the active outfield player. When the goalkeeper holds the ball, aim distribution without moving the keeper; after four seconds the other team gets an indirect free kick.
 - Space, gamepad A, or tap the right half of the screen: tap for a targeted pass, hold beyond the tap window to shoot, or tackle when out of possession.
 - Direction immediately after shot contact: bend sideways, drive forward, or loft backward relative to the shot.
+- `--two-players` at launch: two people play Home. With two gamepads the second person has the second one and the first the keyboard, touch or the first gamepad; with one gamepad the second person has it. A pass hands its receiver to the other person.
 - P, or the pause button in the top-right corner: open the pause menu to resume, change tactic, or leave the match. T or gamepad Y also cycles the team's tactic (High Press, Half Court, Push Up).
 - R or gamepad Start: skip the short pause before a restart. Play resumes on its own after about a second.
 - A match is two three-minute halves on a stopped clock (`HalfLengthSeconds` in the tuning). The host opens on a start screen (Play / Career / Difficulty). After full time, a result screen offers a new match or a return to the start screen.
@@ -40,7 +41,7 @@ Career on the start screen keeps a squad and its coach from match to match. Its 
 - Compact futsal tackles have a brief travel window and quick recovery instead of a long arcade slide.
 - A closer follow camera for playable scale.
 - Original 24x32-cell, reduced-palette footballer sprites with smooth directional motion and dynamic ground shadows.
-- One active user-controlled player, with goalkeeper control limited to held-ball distribution.
+- One active user-controlled player, or two with two people on Home, with goalkeeper control limited to held-ball distribution.
 - Possession, dribbling, loose ball movement, kicking, and simple tackling.
 - Goal detection.
 - Kick-ins, corners and goal clearances awarded against the team that last touched the ball, resuming automatically. The taker is placed on the spot and opponents are moved back 5 m; the match clock stops while the ball is out.

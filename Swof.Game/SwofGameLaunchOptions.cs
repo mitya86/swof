@@ -23,6 +23,9 @@ internal sealed record SwofGameLaunchOptions(
     /// <summary>A career file: Home plays as its squad, set out by its coach, and the career develops and is saved at each full time.</summary>
     public string? CareerPath { get; init; }
 
+    /// <summary>Two people play Home: the keyboard or the first of two gamepads, and the last gamepad.</summary>
+    public bool TwoPlayers { get; init; }
+
     public static SwofGameLaunchOptions Default { get; } = new(
         MatchFeedbackMode.Connected,
         MatchDemoAction.None,
@@ -36,6 +39,7 @@ internal sealed record SwofGameLaunchOptions(
         var demoAction = MatchDemoAction.None;
         TeamTactic? opponentTactic = null;
         var startScreen = false;
+        var twoPlayers = false;
         var teamTactic = TeamTactic.HighPress;
         string? careerPath = null;
         var opponentCoach = false;
@@ -84,6 +88,10 @@ internal sealed record SwofGameLaunchOptions(
             {
                 capturePath = argument["--capture=".Length..];
             }
+            else if (argument.Equals("--two-players", StringComparison.OrdinalIgnoreCase))
+            {
+                twoPlayers = true;
+            }
             else if (argument.Equals("--start-screen", StringComparison.OrdinalIgnoreCase))
             {
                 startScreen = true;
@@ -107,6 +115,7 @@ internal sealed record SwofGameLaunchOptions(
             CaptureAfterSeconds = captureAfterSeconds,
             Script = script,
             StartScreen = startScreen,
+            TwoPlayers = twoPlayers,
             CareerPath = careerPath
         };
     }

@@ -186,6 +186,14 @@ var tests = new (string Name, Action Test)[]
     ("full time shows the result and waits before a new match", FullTimeShowsResultAndWaits),
     ("a touch on Play starts the match and stays the menu's", TouchOnPlayStartsMatchAndStaysMenus),
     ("an easier opponent is slower and a harder one is better led", DifficultyChangesOpponentOnly),
+    ("with two people a pass hands its receiver to the other one", PassHandsReceiverToTheOtherPerson),
+    ("a person who already had the receiver keeps the stick", PersonWhoHadTheReceiverKeepsTheStick),
+    ("a button held through a relay is not a slide by the receiver", ButtonHeldThroughRelayIsNotASlide),
+    ("two people never share a player at a restart", TwoPeopleNeverShareAPlayerAtARestart),
+    ("the goalkeeper's person gets an outfielder back", GoalkeepersPersonGetsAnOutfielderBack),
+    ("half-time takes a person off the goalkeeper", HalfTimeTakesAPersonOffTheGoalkeeper),
+    ("losing the ball moves only the worst placed of two people", LosingTheBallMovesOnlyTheWorstPlacedPerson),
+    ("a two-person match replays from its control frames", TwoPersonMatchReplaysFromItsControlFrames),
     ("controls worked at random never break a match", RandomControlsNeverBreakAMatch),
     ("the match runner notices a broken rule", MatchRunnerNoticesABrokenRule)
 };
@@ -3167,13 +3175,307 @@ static void ScriptedMatchWithLiveAiReplaysIdentically()
 // ponytail: compares two runs in one process, so it catches hidden state and
 // randomness but not cross-CPU float drift. Pin a golden fingerprint once CI
 // logs show Linux, Windows and macOS agree.
+// Two people on Home and nobody else moving. The first has Home's fixo (1), who has the ball; the second the left ala (2).
+static (MatchEngine Engine, Action<PlayerInput, PlayerInput> Step) TwoPeopleOnHome()
+{
+    var engine = MatchEngine.CreateDefault(opponentMovementEnabled: false, userCount: 2);
+    var nobodyElse = new ComputerPlayerController([]);
+    return (engine, (first, second) => engine.StepTick(engine.CreateControlFrame([first, second], nobodyElse)));
+}
+
+static string Users(MatchEngine engine) => string.Join(",", engine.State.UserPlayerIds);
+
+static void PassHandsReceiverToTheOtherPerson()
+{
+    var (engine, step) = TwoPeopleOnHome();
+    var state = engine.State;
+    var pass = new PlayerInput(Vector2.Zero, ActionDown: true);
+    Assert(Users(engine) == "1,2", $"Test setup: the people should start on 1 and 2, not {Users(engine)}.");
+
+    // Straight ahead is the pivo (9), whom nobody has.
+    state.Players.Single(player => player.Id == 2).Position = new Vector2(-12f, -8f);
+    state.Players.Single(player => player.Id == 3).Position = new Vector2(-12f, 8f);
+    step(pass, PlayerInput.Empty);
+    step(PlayerInput.Empty, PlayerInput.Empty);
+    Assert(Users(engine) == "1,9", $"The receiver should be the second person's and the passer stay the first's, got {Users(engine)}.");
+    Assert(state.ActivePlayerId == 9, "The receiver should lead.");
+    for (var tick = 0; tick < 120 && state.Ball.PossessorId != 9; tick++)
+    {
+        // The second person still steers the way the left ala was going.
+        step(PlayerInput.Empty, new PlayerInput(new Vector2(0f, -1f), ActionDown: false));
+    }
+
+    Assert(state.Ball.PossessorId == 9 && Users(engine) == "1,9", "The pass should arrive with the second person on the receiver.");
+
+    // And back: the first person gets whoever the second one finds.
+    var pivo = state.Players.Single(player => player.Id == 9);
+    state.Players.Single(player => player.Id == 1).Position = new Vector2(-18f, 0f);
+    state.Players.Single(player => player.Id == 3).Position = pivo.Position + new Vector2(-5f, 0f);
+    pivo.Facing = Azimuth.West;
+    step(PlayerInput.Empty, pass);
+    step(PlayerInput.Empty, PlayerInput.Empty);
+    Assert(Users(engine) == "3,9", $"The return pass should hand its receiver to the first person, got {Users(engine)}.");
+}
+
+static void PersonWhoHadTheReceiverKeepsTheStick()
+{
+    // The same pass to the same spot, to a receiver his person already had and to one just handed over.
+    foreach (var alreadyHad in new[] { true, false })
+    {
+        var (engine, step) = TwoPeopleOnHome();
+        var state = engine.State;
+        var receiver = state.Players.Single(player => player.Id == (alreadyHad ? 2 : 9));
+        foreach (var other in state.Players.Where(player => player.Team == TeamSide.Home && player.Id is 2 or 3 or 9))
+        {
+            other.Position = new Vector2(-14f, other.Id - 5f);
+        }
+
+        receiver.Position = new Vector2(-4f, 0f);
+        step(new PlayerInput(Vector2.Zero, ActionDown: true), PlayerInput.Empty);
+        step(PlayerInput.Empty, PlayerInput.Empty);
+        Assert(Users(engine) == $"1,{receiver.Id}", $"Test setup: the pass should be to {receiver.Id}, got {Users(engine)}.");
+        for (var tick = 0; tick < 10; tick++)
+        {
+            step(PlayerInput.Empty, new PlayerInput(new Vector2(0f, 1f), ActionDown: false));
+        }
+
+        Assert(
+            receiver.Position.Y > 0.1f == alreadyHad,
+            $"Already had the receiver: {alreadyHad}. He moved to {receiver.Position}.");
+    }
+}
+
+static void ButtonHeldThroughRelayIsNotASlide()
+{
+    // To a receiver with a higher and with a lower id than the passer: they act in that order within a tick.
+    foreach (var (passerId, receiverId) in new[] { (1, 9), (9, 1) })
+    {
+        var engine = MatchEngine.CreateDefault(opponentMovementEnabled: false, userCount: 2);
+        var state = engine.State;
+        var nobodyElse = new ComputerPlayerController([]);
+        var passer = state.Players.Single(player => player.Id == passerId);
+        var receiver = state.Players.Single(player => player.Id == receiverId);
+        foreach (var bystander in state.Players.Where(player => player.Id is 2 or 3))
+        {
+            bystander.Position = new Vector2(-16f, bystander.Id * 3f - 8f);
+        }
+
+        passer.Position = new Vector2(-10f, 0f);
+        receiver.Position = new Vector2(-2f, 0f);
+        passer.Facing = Azimuth.East;
+        if (passerId != 1)
+        {
+            GivePossession(engine, passer);
+            state.ActivePlayerId = passerId;
+        }
+
+        // The second person presses for the player they have and keeps the button down while the pass is played.
+        var held = new PlayerInput(Vector2.Zero, ActionDown: true);
+        void Step(bool passing, bool holding) => engine.StepTick(engine.CreateControlFrame(
+            [passing ? held : PlayerInput.Empty, holding ? held : PlayerInput.Empty], nobodyElse));
+        Step(passing: false, holding: true);
+        Step(passing: true, holding: true);
+        Step(passing: false, holding: true);
+        Assert(Users(engine) == $"{passerId},{receiverId}", $"Test setup: expected a relay to {receiverId}, got {Users(engine)}.");
+        for (var tick = 0; tick < 5; tick++)
+        {
+            Step(passing: false, holding: true);
+            Assert(!receiver.IsSliding, $"The receiver {receiverId} should not slide for a button pressed for another player.");
+        }
+
+        // Let go and pressed again, the button is the receiver's.
+        Step(passing: false, holding: false);
+        Step(passing: false, holding: true);
+        Assert(receiver.IsSliding, $"A fresh press should reach the receiver {receiverId}.");
+    }
+}
+
+static void TwoPeopleNeverShareAPlayerAtARestart()
+{
+    foreach (var taking in new[] { TeamSide.Home, TeamSide.Away })
+    {
+        foreach (var restart in new[] { RestartKind.Kickoff, RestartKind.KickIn, RestartKind.Corner })
+        {
+            // Whoever of the two leads when play stops.
+            foreach (var lead in new[] { 1, 2 })
+            {
+                var (engine, step) = TwoPeopleOnHome();
+                var state = engine.State;
+                if (lead == 2)
+                {
+                    GivePossession(engine, state.Players.Single(player => player.Id == 2));
+                    step(PlayerInput.Empty, PlayerInput.Empty);
+                }
+
+                var towardTakersGoal = taking == TeamSide.Home ? 1f : -1f;
+                var field = state.Field;
+                ClearPossession(engine);
+                state.LastTouchTeam = taking == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+                state.Ball.Velocity = Vector2.Zero;
+                state.Ball.Height = 0f;
+                state.Ball.Position = restart switch
+                {
+                    RestartKind.KickIn => new Vector2(3f, field.Top - 1f),
+                    RestartKind.Corner => new Vector2((field.Right + 0.5f) * towardTakersGoal, 6f),
+                    // Into the goal of the team that then takes the kickoff.
+                    _ => new Vector2((field.Right + 0.5f) * -towardTakersGoal, 0f)
+                };
+                step(PlayerInput.Empty, PlayerInput.Empty);
+                Assert(
+                    state.LastEvent.Restart == restart,
+                    $"Test setup: expected a {restart} for {taking}, got {state.LastEvent}.");
+                StepUntilPlayResumes(engine, step);
+
+                var taker = state.Players.Single(player => player.HasPossession);
+                var what = $"{restart} for {taking} with {lead} leading";
+                Assert(taker.Team == taking && !taker.IsGoalkeeper, $"{what}: the taker should be an outfielder of {taking}, not {taker.Id}.");
+                Assert(state.UserPlayerIds.Distinct().Count() == 2, $"{what}: two people share a player, {Users(engine)}.");
+                Assert(
+                    state.UserPlayerIds.All(id => state.Players.Single(player => player.Id == id) is { Team: TeamSide.Home, IsGoalkeeper: false }),
+                    $"{what}: each person should have a Home outfielder, got {Users(engine)}.");
+                Assert((state.UserOf(taker.Id) is not null) == (taking == TeamSide.Home), $"{what}: the taker {taker.Id} and {Users(engine)}.");
+                if (taking == TeamSide.Home)
+                {
+                    Assert(state.ActivePlayerId == taker.Id, $"{what}: the taker should lead.");
+                    if (restart == RestartKind.Kickoff)
+                    {
+                        Assert(taker.Facing.ToUnitVector().X > 0.9f, "A person's kickoff taker should face forward.");
+                    }
+                }
+            }
+        }
+    }
+
+    static void StepUntilPlayResumes(MatchEngine engine, Action<PlayerInput, PlayerInput> step)
+    {
+        for (var tick = 0; tick <= engine.Tuning.RestartDelayTicks && engine.State.IsBallOutOfPlay; tick++)
+        {
+            step(PlayerInput.Empty, PlayerInput.Empty);
+        }
+    }
+}
+
+static void GoalkeepersPersonGetsAnOutfielderBack()
+{
+    // He passes, he shoots it long, or he holds it until the count gives it away.
+    foreach (var held in new[] { 2, 30, 0 })
+    {
+        var (engine, step) = TwoPeopleOnHome();
+        var state = engine.State;
+        CatchOwnTeamsBall(engine, TeamSide.Home);
+        Assert(Users(engine) == "1,7", $"The goalkeeper should be the next person's, got {Users(engine)}.");
+        for (var tick = 0; tick < held; tick++)
+        {
+            step(PlayerInput.Empty, new PlayerInput(Vector2.Zero, ActionDown: true));
+        }
+
+        for (var tick = 0; tick <= engine.Tuning.GoalkeeperUserDistributionTimeoutTicks && state.UserOf(7) is not null; tick++)
+        {
+            step(PlayerInput.Empty, PlayerInput.Empty);
+        }
+
+        var users = state.UserPlayerIds;
+        Assert(
+            users.Distinct().Count() == 2 && users.All(id => id is 1 or 2 or 3 or 9),
+            $"Held {held} ticks: both people should have an outfielder, got {Users(engine)}.");
+        if (held == 2)
+        {
+            Assert(state.LeadUser == 0, "His pass is a relay like any other: its receiver is the other person's.");
+        }
+    }
+}
+
+static void HalfTimeTakesAPersonOffTheGoalkeeper()
+{
+    var engine = MatchEngine.CreateDefault(
+        PhysicsTuning.Default with { HalfLengthSeconds = 1f }, opponentMovementEnabled: false, userCount: 2);
+    var state = engine.State;
+    var nobodyElse = new ComputerPlayerController([]);
+    CatchOwnTeamsBall(engine, TeamSide.Home);
+    Assert(Users(engine) == "1,7", $"Test setup: the second person should have the goalkeeper, got {Users(engine)}.");
+    for (var tick = 0; tick < 120 && state.Period == 1; tick++)
+    {
+        engine.StepTick(engine.CreateControlFrame([PlayerInput.Empty, PlayerInput.Empty], nobodyElse));
+    }
+
+    Assert(state.Period == 2, "Test setup: the half should end while the goalkeeper holds the ball.");
+    Assert(
+        state.UserPlayerIds.Distinct().Count() == 2 && state.UserPlayerIds.All(id => id is 1 or 2 or 3 or 9),
+        $"Both people should start the second half on an outfielder, got {Users(engine)}.");
+}
+
+static void LosingTheBallMovesOnlyTheWorstPlacedPerson()
+{
+    var (engine, step) = TwoPeopleOnHome();
+    var state = engine.State;
+    PlayerState Player(int id) => state.Players.Single(player => player.Id == id);
+
+    // Away's pivo wins it near Home's goal. The right ala (3) is best placed; the first person is nearer than the second.
+    Player(1).Position = new Vector2(-6f, 0f);
+    Player(2).Position = new Vector2(12f, -6f);
+    Player(9).Position = new Vector2(10f, 6f);
+    Player(3).Position = new Vector2(-14f, 0f);
+    Player(10).Position = new Vector2(-10f, 0f);
+    GivePossession(engine, Player(10));
+    ClearPossession(engine);
+    state.Ball.Position = Player(10).Position;
+    for (var tick = 0; tick < 30 && state.Ball.PossessorId != 10; tick++)
+    {
+        step(PlayerInput.Empty, PlayerInput.Empty);
+    }
+
+    Assert(state.Ball.PossessorId == 10, "Test setup: Away's pivo should have the ball.");
+    Assert(Users(engine) == "1,3", $"Only the second person, far up the court, should move; got {Users(engine)}.");
+    Assert(state.ActivePlayerId == 3, "The best placed defender should lead, as the computer's pressing reads it.");
+
+    // A person winding up a tackle is not moved, and the other is.
+    Player(1).Position = new Vector2(14f, 0f);
+    Player(3).Position = new Vector2(8f, 0f);
+    Player(2).Position = new Vector2(-12f, 0f);
+    step(new PlayerInput(Vector2.Zero, ActionDown: true), PlayerInput.Empty);
+    Assert(Users(engine) == "1,2", $"The first person holds the button, so the second should move; got {Users(engine)}.");
+}
+
+static void TwoPersonMatchReplaysFromItsControlFrames()
+{
+    const int ticks = 3000;
+    var engine = MatchEngine.CreateDefault(seed: 5, startWithKickoff: true, userCount: 2);
+    Assert(engine.State.LeadUser == 0, "The first kickoff should be the first person's.");
+    var computers = ComputerPlayerController.CreateDefault(engine.CurrentSnapshot);
+    var frames = new List<PlayerControlFrame>();
+    var users = new List<string>();
+    for (var tick = 0; tick < ticks; tick++)
+    {
+        PlayerInput Input(float turn, int every) => new(
+            new Vector2(MathF.Cos(tick * turn), MathF.Sin(tick * turn)),
+            tick % every < (tick % (2 * every) < every ? 3 : 20));
+        var frame = engine.CreateControlFrame([Input(0.05f, 90), Input(-0.03f, 70)], computers);
+        frames.Add(frame);
+        engine.StepTick(frame);
+        users.Add(Users(engine));
+    }
+
+    Assert(users.Distinct().Count() > 5, $"Test setup: the match should relay control, got {users.Distinct().Count()} pairs.");
+    var replay = MatchEngine.CreateDefault(seed: 5, startWithKickoff: true, userCount: 2);
+    for (var tick = 0; tick < ticks; tick++)
+    {
+        replay.StepTick(frames[tick]);
+        Assert(Users(replay) == users[tick], $"Tick {tick}: the replay gave the people {Users(replay)}, the match {users[tick]}.");
+    }
+
+    Assert(DescribeMatch(replay) == DescribeMatch(engine), "The replay should end where the match did.");
+}
+
 static void RandomControlsNeverBreakAMatch()
 {
     // Short halves keep the fast gate fast; "matches" replays ten full ones the same way.
     foreach (var seed in Enumerable.Range(1, 4))
     {
-        var result = MatchRunner.Play(seed, halfLengthSeconds: 30f, userControlledTeam: TeamSide.Home, randomPersonSeed: seed);
-        Assert(result.Fault is null, $"Seed {seed} with random controls broke: {result.Fault}");
+        foreach (var people in new[] { 1, 2 })
+        {
+            var result = MatchRunner.Play(seed, halfLengthSeconds: 30f, userControlledTeam: TeamSide.Home, randomPersonSeed: seed, userCount: people);
+            Assert(result.Fault is null, $"Seed {seed} with {people} at random controls broke: {result.Fault}");
+        }
     }
 }
 
@@ -3211,6 +3513,11 @@ static string RunScriptedMatch(int ticks)
         engine.StepTick(new PlayerInput(move, actionDown), computerPlayers);
     }
 
+    return DescribeMatch(engine);
+}
+
+static string DescribeMatch(MatchEngine engine)
+{
     var state = engine.State;
     var players = string.Join(
         ";",

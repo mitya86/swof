@@ -26,6 +26,9 @@ public sealed record MatchSnapshot(
     /// <summary>The foul rule for slides that the engine applies.</summary>
     public SlideFoulRule SlideFoul { get; init; } = SlideFoulRule.Off;
 
+    /// <summary>The player each person has, in the order the people joined.</summary>
+    public IReadOnlyList<int> UserPlayerIds { get; init; } = [];
+
     /// <summary>The player standing over a restart that has not been kicked yet.</summary>
     public int? RestartTakerId { get; init; }
 
@@ -71,6 +74,7 @@ public sealed record MatchSnapshot(
             HomeFouls = state.HomeFouls,
             AwayFouls = state.AwayFouls,
             SlideFoul = state.SlideFoul,
+            UserPlayerIds = [.. state.UserPlayerIds],
             RestartTakerId = state.RestartTakerId,
             UntakenRestart = state.UntakenRestart
         };

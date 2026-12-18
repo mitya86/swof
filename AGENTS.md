@@ -139,4 +139,4 @@ Use the repo-local skills before changing their owning surfaces:
 
 Project-scoped Codex agents live under `.codex/agents`: `swof_ai_scout` maps AI/control behavior without editing, `swof_feel_auditor` reproduces runtime perception issues, and `swof_validator` runs checks without changing source. Use them only when the user explicitly asks for delegation or parallel agent work.
 
-Keep implemented behavior separate from decided future design. In particular, multiplayer (maximum eight outfield humans with pass-relay ownership for two or three users), coach adaptation, and difficulty layers are architectural decisions, not completed features.
+Keep implemented behavior separate from decided future design. In particular, multiplayer beyond two people on Home at one machine (the decided design is at most eight outfield humans, with pass-relay ownership for two or three on a side), coach adaptation, and difficulty layers are architectural decisions, not completed features.

@@ -91,6 +91,53 @@ td.num, th.num { text-align: right; }
     <!-- NEW-ENTRIES-HERE -->
     <article class="entry">
       <header>
+        <div class="meta"><span class="label">17 Dec 2026</span><span class="tag">Multiplayer</span><span class="label">pull request 61</span></div>
+        <h3>Two people can play on the same team</h3>
+      </header>
+      <div class="part-block">
+        <p class="label">What was built</p>
+        <ul>
+          <li><strong>A second person on Home.</strong> Start the game with <code>--two-players</code>. One person has the keyboard, the other a gamepad; with two gamepads each can have one.</li>
+          <li><strong>The relay.</strong> Nobody owns a footballer. When you pass, the player you passed to becomes your partner's, and you stay on the one who kicked it.</li>
+          <li><strong>Two markers.</strong> The first person's player has the yellow ring, the second person's a pale blue one.</li>
+        </ul>
+      </div>
+      <div class="part-block decision">
+        <p class="label">Decisions</p>
+        <ul>
+          <li><strong>The relay happens as the ball is kicked,</strong> not when it arrives. Your partner can run to meet the pass. If your partner already had that player, nothing changes hands and the stick stays theirs.</li>
+          <li><strong>When the ball is lost, only the worst placed of you is moved,</strong> to the best placed defender. Moving both at once would leave nobody sure who they are. This was my choice; the written design does not say.</li>
+          <li><strong>A button you were already holding does not count for your new player.</strong> Without this, a partner holding the button as you passed would slide the moment the ball was kicked.</li>
+          <li><strong>The first kickoff is the first person's.</strong> Later restarts and loose balls go to whoever already has that player, and otherwise take turns.</li>
+          <li><strong>The second colour is a stand-in.</strong> It only has to be told from the first.</li>
+        </ul>
+      </div>
+      <div class="part-block">
+        <p class="label">Measured</p>
+        <ul>
+          <li>For one person nothing has changed: 40 whole matches with the controls worked at random were the same on every tick before and after, and so were the 100 computer matches.</li>
+          <li>Forty matches with two people at random controls finish without a fault, and the two never had the same player on any tick.</li>
+          <li>Playing back the recorded inputs of a two-person match gives the same match.</li>
+        </ul>
+      </div>
+      <div class="part-block">
+        <p class="label">What the lesson is</p>
+        <ul>
+          <li>The computer players already skipped any player a person has, so they needed no change. Most of the work was deciding who gets which player, and when.</li>
+        </ul>
+      </div>
+      <div class="part-block">
+        <p class="label">Not exercised</p>
+        <ul>
+          <li>Nobody has played it, alone or with a partner. No gamepad was connected here, so reading one for the second person is written but has not been run; only the two markers were looked at.</li>
+          <li>The computer team-mates arrange themselves around the person nearest the ball and do not know about the other one, so they may mark the same opponent.</li>
+          <li>The camera keeps the ball and the player nearest it in view. The other person's player can be off the screen.</li>
+          <li>Only the first gamepad shakes.</li>
+        </ul>
+      </div>
+    </article>
+    <article class="entry">
+      <header>
         <div class="meta"><span class="label">17 Dec 2026</span><span class="tag">Computer players</span><span class="label">pull request 60</span></div>
         <h3>The coach sees that his team is being outplayed</h3>
       </header>

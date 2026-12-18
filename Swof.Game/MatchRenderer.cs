@@ -20,6 +20,8 @@ internal sealed class MatchRenderer : IDisposable
     private const float MaxCameraFrameSeconds = 0.05f;
 
     private static readonly Color ActiveColor = new(255, 230, 80);
+    // ponytail: a stand-in that only has to be told from the first; the look is the owner's to choose.
+    private static readonly Color SecondPersonColor = new(110, 235, 255);
     private static readonly Color HudColor = new(16, 18, 22, 235);
     private static readonly Color ShadowColor = new(0, 0, 0, 105);
     private static readonly Color TouchColor = new(255, 255, 255, 110);
@@ -116,7 +118,11 @@ internal sealed class MatchRenderer : IDisposable
             _gameplayRasterizerState);
         DrawBall(snapshot, camera, gameView);
         _feedback.Draw(_primitives, snapshot, camera, gameView, settings.FeedbackMode);
-        DrawActivePlayerIdentity(snapshot, font, camera, gameView);
+        foreach (var playerId in snapshot.UserPlayerIds)
+        {
+            DrawPlayerIdentity(snapshot.Players.Single(player => player.Id == playerId), font, camera, gameView);
+        }
+
         _primitives.DrawLine(
             new Vector2(gameView.Left, gameView.Top),
             new Vector2(gameView.Right, gameView.Top),
@@ -338,12 +344,13 @@ internal sealed class MatchRenderer : IDisposable
                 _primitives.DrawRing(center, radius + 5f, Color.White);
             }
 
-            if (player.Id == snapshot.ActivePlayerId)
+            if (snapshot.UserPlayerIds.Contains(player.Id))
             {
-                _primitives.DrawRing(center, radius + 8f, ActiveColor);
+                var personColor = PersonColor(snapshot, player.Id);
+                _primitives.DrawRing(center, radius + 8f, personColor);
                 var markerCenter = center - Vector2.UnitY * (radius * 2.15f);
-                _primitives.DrawLine(markerCenter - new Vector2(6f, 5f), markerCenter, ActiveColor, 2.2f);
-                _primitives.DrawLine(markerCenter + new Vector2(6f, -5f), markerCenter, ActiveColor, 2.2f);
+                _primitives.DrawLine(markerCenter - new Vector2(6f, 5f), markerCenter, personColor, 2.2f);
+                _primitives.DrawLine(markerCenter + new Vector2(6f, -5f), markerCenter, personColor, 2.2f);
             }
 
             var speed01 = Math.Clamp(player.Velocity.Length() / PlayerReferenceSpeedPerTick, 0f, 1f);
@@ -491,13 +498,15 @@ internal sealed class MatchRenderer : IDisposable
             new Color(55, 55, 60));
     }
 
-    private void DrawActivePlayerIdentity(
-        MatchSnapshot snapshot,
+    private static Color PersonColor(MatchSnapshot snapshot, int playerId) =>
+        snapshot.UserPlayerIds.Count > 1 && snapshot.UserPlayerIds[1] == playerId ? SecondPersonColor : ActiveColor;
+
+    private void DrawPlayerIdentity(
+        PlayerSnapshot player,
         SpriteFont font,
         WorldCamera camera,
         Rectangle viewport)
     {
-        var player = snapshot.ActivePlayer;
         var center = camera.ToScreen(player.Position, viewport);
         if (!IsVisible(center, 40f, viewport))
         {
@@ -544,7 +553,7 @@ internal sealed class MatchRenderer : IDisposable
         var scorePosition = new Vector2(bounds.Center.X - scoreSize.X * 0.5f, 5f);
         _primitives.Batch.DrawString(font, score, scorePosition, Color.White);
         _primitives.Batch.DrawString(font, clock, new Vector2(scorePosition.X + scoreSize.X + 20f, 5f), new Color(190, 211, 235));
-        _primitives.Batch.DrawString(font, activeText, new Vector2(14f, 5f), ActiveColor);
+        _primitives.Batch.DrawString(font, activeText, new Vector2(14f, 5f), PersonColor(snapshot, active.Id));
     }
 
     private static bool IsVisible(Vector2 center, float margin, Rectangle viewport)
