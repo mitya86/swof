@@ -1,0 +1,8 @@
+# Local builds and captures retained in the working tree
+*.app/
+*.dylib
+*.log
+__pycache__/
+
+# The development archive stays on disk only
+/Archive/
