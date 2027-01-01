@@ -2,9 +2,7 @@ bin/
 obj/
 .ghidra_proj/*
 .vs/
-.vscode/*
-!.vscode/launch.json
-!.vscode/tasks.json
+.vscode/
 *.user
 *.suo
 TestResults/

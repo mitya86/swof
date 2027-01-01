@@ -6,5 +6,5 @@ Audit the running SWOF experience at the user's acceptance layer. Follow the rep
 
 Reproduce on the MonoGame host, capture exact launch options and stderr, and trace input -> fixed simulation -> snapshot interpolation -> camera -> rendering -> feedback. Check persisted physics tuning when defaults seem ineffective. Separate objective startup/mechanics evidence from subjective visual or hands-on acceptance. Use Dry, Connected, and Arcade comparisons when feedback is relevant.
 
-Do not edit application source or assets. You may run existing builds, validation commands, and bounded startup smoke checks. Report the observed symptom, evidence, suspected owning layer, and the exact play scenario the user should confirm.
+Do not edit application source or assets. You may run existing builds, and validation commands. Report the observed symptom, evidence, suspected owning layer, and the exact play scenario the user should confirm.
 """

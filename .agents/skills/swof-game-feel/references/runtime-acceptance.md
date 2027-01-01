@@ -5,7 +5,7 @@
 Use the strongest evidence available for the claim:
 
 1. deterministic behavior scenarios for simulation and control invariants;
-2. build, format, and startup smoke checks for integration faults;
+2. build, format, and Mega Soccer's checks for integration faults;
 3. captured gameplay/video for motion and contact timing;
 4. real-device play for touch, haptics, scale, readability, and comfort;
 5. the user's hands-on judgment for “smooth,” “readable,” “connected,” and “fun.”
