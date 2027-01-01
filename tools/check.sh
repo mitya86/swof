@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Cross-platform quality gate. Usage: tools/check.sh [fast|full] [scenario-filter]
 #   fast     behavior scenarios + whitespace check (default)
-#   full     fast + MonoGame host build + formatting verification
+#   full     fast + MonoGame host build + formatting verification + Mega Soccer build and checks (macOS)
 #   matches  100 unattended computer-versus-computer matches (about a minute);
 #            tools/check.sh matches <count> <firstSeed> replays chosen seeds;
 #            add "equal" to give every outfielder the same attributes;
@@ -64,4 +64,10 @@ if [ "$mode" = full ]; then
     "${dotnet[@]}" format Swof.Engine/Swof.Engine.csproj --verify-no-changes
     "${dotnet[@]}" format Swof.Game/Swof.Game.csproj --verify-no-changes
     "${dotnet[@]}" format Swof.Engine.Tests/Swof.Engine.Tests.csproj --verify-no-changes
+    # Mega Soccer shares Swof.Engine. Its controller library builds only on macOS.
+    if [ "$(uname)" = Darwin ]; then
+        (cd MegaSoccer/Source && sh native.sh)
+        "${dotnet[@]}" build MegaSoccer/Source/Powers.csproj -c Release --nologo -v q
+        "${dotnet[@]}" MegaSoccer/Source/bin/Release/net10.0/Powers.dll --checks | grep -c '^PASS' | sed 's/$/ Mega Soccer checks passed/'
+    fi
 fi

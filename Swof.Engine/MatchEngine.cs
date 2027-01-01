@@ -3,7 +3,7 @@ using Swof.Engine.AI;
 
 namespace Swof.Engine;
 
-public sealed class MatchEngine
+public sealed partial class MatchEngine
 {
     private const float DefensiveControlSwitchHysteresis = 2.25f;
     private const float DefensiveWrongSidePenalty = 0.75f;
@@ -11,8 +11,11 @@ public sealed class MatchEngine
     private readonly Dictionary<int, PlayerActionInputState> _playerActionStates = new();
     private int _ballCollectionCooldownTicks;
     private int? _passReceiverId;
+    private float _passTurnRemaining;
     // A person was given the receiver at the kick, so their stick is still about another player.
     private bool _passReceiverChangedHands;
+    private PlayerInputBuffer? _redBuffer;
+    private PlayerInput? _redInput;
     private int? _releasedByPlayerId;
     private int _releasedByCollectionBlockTicks;
     private int _aftertouchTicksRemaining;
@@ -79,9 +82,73 @@ public sealed class MatchEngine
         PreviousSnapshot = CurrentSnapshot;
     }
 
+    public enum Attempt { Live, Goal, Save, Miss }
+    public bool IsPractice { get; private init; }
+    public Attempt Result { get; private set; }
+    private int looseTicks;
+
+    public static MatchEngine Practice()
+    {
+        var field = FieldDimensions.Default;
+        var tuning = PhysicsTuning.Default;
+        var striker = CreatePlayer(9, "Tavi", 9, TeamSide.Home, FutsalOutfieldRole.Pivo,
+            new Vector2(8, 0), tuning, Azimuth.East, PlayerAttributes.DefaultOutfield);
+        striker.HasPossession = true;
+        var keeper = CreateGoalkeeper(8, "Orin", 1, TeamSide.Away,
+            new Vector2(field.Right - tuning.GoalkeeperGoalLineOffset, 0), tuning);
+        var ball = new BallState
+        {
+            Radius = tuning.BallRadius,
+            PossessorId = striker.Id,
+            ControlKind = BallControlKind.Feet,
+            Position = striker.Position + Vector2.UnitX * tuning.DribbleLeadDistance
+        };
+        return new MatchEngine(new MatchState(field, [striker, keeper], ball, striker.Id), tuning) { IsPractice = true };
+    }
+
+    private void CheckPractice()
+    {
+        var ball = State.Ball;
+        var field = State.Field;
+        looseTicks = ball.IsPossessed ? 0 : looseTicks + 1;
+        if (ball.ControlKind == BallControlKind.GoalkeeperHands) Result = Attempt.Save;
+        else if (ball.Position.X > field.Right && ball.Position.Y >= field.GoalTop && ball.Position.Y <= field.GoalBottom)
+            Result = Attempt.Goal;
+        else if (ball.Position.X < field.Left || ball.Position.X > field.Right ||
+                ball.Position.Y < field.Top || ball.Position.Y > field.Bottom || looseTicks >= 150)
+            Result = Attempt.Miss;
+    }
+
     public MatchState State { get; }
     public PhysicsTuning Tuning { get; private set; }
     /// <summary>The team a person plays, or null when computers play both and neither is treated differently.</summary>
+    public int? RedId { get; private set; }
+    public bool Duel => RedId.HasValue;
+    public void StartDuel() => UpdateRed();
+    bool HumanTeam(TeamSide team) => Duel || team == UserControlledTeam;
+    void UpdateRed()
+    {
+        var red = State.Players.Where(p => p.Team == TeamSide.Away);
+        var next = red.FirstOrDefault(p => p.HasPossession);
+        if (next == null && !State.IsBallOutOfPlay && State.Ball.PossessorId == null)
+            next = red.FirstOrDefault(p => p.Id == _passReceiverId);
+        if (next == null)
+        {
+            var current = red.FirstOrDefault(p => p.Id == RedId && !p.IsGoalkeeper);
+            if (current != null && _playerActionStates.TryGetValue(current.Id, out var action) && action.PreviousActionDown)
+                return;
+            float Score(PlayerState p) => DefensiveControlScore(p, State.Ball.Position);
+            next = red.Where(p => !p.IsGoalkeeper).OrderBy(p => p.IsSliding || p.IsRecoveringFromSlide)
+                .ThenBy(Score).ThenBy(p => p.Id).First();
+            if (current != null && !current.IsSliding && !current.IsRecoveringFromSlide
+                && Score(current) <= Score(next) + DefensiveControlSwitchHysteresis) return;
+        }
+        if (next.Id == RedId) return;
+        if (RedId is int old) _playerActionStates.Remove(old);
+        RedId = next.Id;
+        _playerActionStates.Remove(next.Id);
+    }
+
     public TeamSide? UserControlledTeam { get; }
     public bool OpponentMovementEnabled { get; }
     public MatchSnapshot PreviousSnapshot { get; private set; }
@@ -247,9 +314,11 @@ public sealed class MatchEngine
         float deltaSeconds,
         PlayerInputBuffer inputBuffer,
         ComputerPlayerController computerPlayers,
-        Action<MatchSnapshot>? afterTick = null)
+        Action<MatchSnapshot>? afterTick = null,
+        PlayerInputBuffer? redBuffer = null)
     {
         ArgumentNullException.ThrowIfNull(inputBuffer);
+        _redBuffer = redBuffer;
         return Step(deltaSeconds, [inputBuffer], computerPlayers, afterTick);
     }
 
@@ -279,6 +348,8 @@ public sealed class MatchEngine
         var ticks = 0;
         while (_accumulatedSeconds >= Tuning.TickSeconds)
         {
+            // The person on Red in a duel is not one of State.UserPlayerIds; CreateControlFrame adds this input.
+            _redInput = RedId is null ? null : _redBuffer?.ConsumeForTick();
             AdvanceOneTick(CreateControlFrame([.. inputBuffers.Select(buffer => buffer.ConsumeForTick())], computerPlayers));
             afterTick?.Invoke(CurrentSnapshot);
             _accumulatedSeconds -= Tuning.TickSeconds;
@@ -344,11 +415,19 @@ public sealed class MatchEngine
                 _userButtonIgnored[user] ? input with { ActionDown = false } : input);
         }
 
+        if (RedId is int redId && _redInput is { } redInput)
+        {
+            assignedInputs[redId] = redInput;
+        }
+
+        ContinueRun(assignedInputs);
         return computerPlayers.CreateControlFrame(CurrentSnapshot, assignedInputs);
     }
 
     public MatchSnapshot GetRenderSnapshot()
     {
+        if (CurrentSnapshot.IsBallOutOfPlay || CurrentSnapshot.Period != PreviousSnapshot.Period)
+            return CurrentSnapshot;
         return MatchSnapshot.Interpolate(PreviousSnapshot, CurrentSnapshot, RenderAlpha);
     }
 
@@ -374,9 +453,35 @@ public sealed class MatchEngine
 
     private void AdvanceOneTick(PlayerControlFrame frame)
     {
+        if (Result != Attempt.Live) return;
         ValidateControlFrame(frame);
         PreviousSnapshot = CurrentSnapshot;
+        if (_tackler is { } defender)
+        {
+            _tackler = null;
+            var kit = Kit(defender);
+            if (CanTackle(defender) && State.Ball.PossessorId is int carrierId && InRange(defender, carrierId))
+            {
+                var carrier = State.Players.Single(p => p.HasPossession);
+                kit.Origin = defender.Position;
+                kit.Tackle = State.Tick;
+                if (kit.FuelTackle)
+                {
+                    kit.Dribble = State.Tick - DribbleRechargeTicks;
+                }
+                KnockBallLoose(carrier, defender);
+                State.Ball.Velocity = SafeNormalize(defender.Position - State.Ball.Position, defender.Facing.ToUnitVector()) * Tuning.PassSpeedPerTick;
+                State.AddFeedback(GameplayFeedbackType.TackleStarted, defender, defender.Position, SafeNormalize(carrier.Position - defender.Position, defender.Facing.ToUnitVector()), 1f);
+            }
+        }
         SimulateTick(frame);
+        CheckExchange();
+        if (Duel) UpdateRed();
+        _quickPass = null;
+        keyboardShooter = null;
+        if (State.IsBallOutOfPlay || State.Ball.PossessorId != _dribbler ||
+            (State.ActivePlayerId != _dribbler && RedId != _dribbler) || State.Tick - _dribbleStart >= dodgeDuration)
+            _dribbler = null;
         // Again after the tick, so a taker's first decision already knows that this is a restart.
         UpdateUntakenRestart();
         CurrentSnapshot = MatchSnapshot.FromState(State);
@@ -412,7 +517,7 @@ public sealed class MatchEngine
             return;
         }
 
-        State.ClockSeconds += Tuning.TickSeconds;
+        if (!IsPractice) State.ClockSeconds += Tuning.TickSeconds;
         if (State.ClockSeconds >= Tuning.HalfLengthSeconds * State.Period)
         {
             EndPeriod();
@@ -468,7 +573,8 @@ public sealed class MatchEngine
             var standing = controlledPlayer.Position;
             var aimed = controlledPlayer.Facing;
             var move = frame.GetInputOrEmpty(playerId).NormalizedMove;
-            if (controlledPlayer.Id == _passReceiverId && _passReceiverChangedHands)
+            if (controlledPlayer.Id == _passReceiverId
+                && (_passReceiverChangedHands || controlledPlayer.Id == RedId))
             {
                 // Control moves to the receiver at the kick, while the person still holds the stick where the
                 // passer was going. Steered by it, the receiver ran off the ball's line and the pass rolled out
@@ -563,7 +669,8 @@ public sealed class MatchEngine
             }
         }
 
-        CheckBallRules();
+        if (IsPractice) CheckPractice();
+        else CheckBallRules();
     }
 
     private void ValidateControlFrame(PlayerControlFrame frame)
@@ -615,6 +722,13 @@ public sealed class MatchEngine
         PlayerInput input,
         PlayerActionInputState actionState)
     {
+        if (_quickPass is { } receiver && receiver.Team == player.Team && (player.Id == State.ActivePlayerId || player.Id == RedId)
+            && player.HasPossession && !input.ActionDown && !actionState.PreviousActionDown)
+        {
+            PassBall(player, receiver);
+            return true;
+        }
+
         var actionPressed = !actionState.PreviousActionDown && input.ActionDown;
         var actionReleased = actionState.PreviousActionDown && !input.ActionDown;
         if (actionPressed)
@@ -653,7 +767,7 @@ public sealed class MatchEngine
 
             if (!actionState.ActionCommittedThisHold
                 && player.HasPossession
-                && actionState.ActionHeldTicks > Tuning.TapPassMaxTicks)
+                && (player.Id == keyboardShooter || actionState.ActionHeldTicks > Tuning.TapPassMaxTicks))
             {
                 KickBall(player);
                 actionState.ActionCommittedThisHold = true;
@@ -713,8 +827,6 @@ public sealed class MatchEngine
             Description: "Half-time."));
         // Home takes the opening kickoff, so Away starts the second half.
         ResetForKickoff(TeamSide.Away);
-        // ponytail: the interval is three restart pauses; give it its own tuning field once there is a half-time screen.
-        State.RestartTicksRemaining = Tuning.RestartDelayTicks * 3;
     }
 
     public void ResumeFromRestart()
@@ -750,6 +862,18 @@ public sealed class MatchEngine
         }
     }
 
+    internal static Vector2 GuideRun(Vector2 stick, Vector2 normal, Vector2 delta, Vector2 velocity)
+    {
+        float distance = delta.Length();
+        if (stick == Vector2.Zero || distance < .05f || distance > 7f) return normal;
+        var intercept = delta + velocity * Math.Min(8f, distance * 2.5f);
+        if (intercept.LengthSquared() < .01f) return normal;
+        var aim = Vector2.Normalize(intercept);
+        float alignment = Vector2.Dot(Vector2.Normalize(stick), aim);
+        if (alignment < .65f) return normal;
+        return Vector2.Normalize(Vector2.Lerp(normal, aim, .45f));
+    }
+
     private void MoveControlledPlayer(PlayerState player, Vector2 move)
     {
         if (!OpponentMovementEnabled && player.Team != UserControlledTeam)
@@ -778,7 +902,7 @@ public sealed class MatchEngine
 
         if (player.IsSliding)
         {
-            player.Position += player.Velocity;
+            player.Position += player.Velocity * MovementScale(player);
             player.SlideTicksRemaining--;
             if (player.SlideTicksRemaining <= 0)
             {
@@ -805,12 +929,25 @@ public sealed class MatchEngine
         {
             player.Facing = Azimuth.FromVector(move).Quantized(8);
             var desiredDirection = player.Facing.ToUnitVector();
-            var desiredVelocity = desiredDirection * player.MaxSpeedPerTick;
+            if (!State.Ball.IsPossessed && !State.IsBallOutOfPlay && Kit(player).Help &&
+                (player.Id == State.ActivePlayerId || player.Id == RedId) && player.Id != _passReceiverId)
+                desiredDirection = GuideRun(move, desiredDirection, State.Ball.Position - player.Position, State.Ball.Velocity);
+            var runningFactor = HumanTeam(player.Team) ? 0.8f * 1.05f : 0.8f;
+            var standardPace = Tuning.PlayerMaxSpeedPerTick * Lerp(0.82f, 1.1f, PlayerAttributes.DefaultOutfield.Speed01);
+            var kit = Kit(player);
+            bool sprinting = player.Id == Sprinter || player.Id == Red.Sprint;
+            bool turboDash = sprinting && player.Id == Dribbler && kit.InMixWithRow(11, 0);
+            var pace = sprinting ? player.MaxSpeedPerTick * kit.DashSpeed
+                : standardPace * runningFactor;
+            if (player.Id == Dribbler && (!sprinting || turboDash)) pace *= kit.DribbleSpeed;
+            var desiredVelocity = desiredDirection * pace;
             var response = ComputePlayerMovementResponse(player, desiredDirection);
+            // Reach the combined speed within the short dash even from a standing start.
+            if (turboDash) response = Math.Max(response, pace / 12f);
             player.Velocity = Approach(player.Velocity, desiredVelocity, response);
         }
 
-        player.Position += player.Velocity;
+        player.Position += player.Velocity * MovementScale(player);
     }
 
     private void MoveGoalkeepers()
@@ -837,20 +974,23 @@ public sealed class MatchEngine
 
             // A shot is read late: the goalkeeper holds its ground for a reaction time before stepping across.
             var reactionTicks = Tuning.GoalkeeperReactionTicks * Lerp(1.25f, 0.75f, attributes.Reflexes01);
-            var desiredVelocity = isSavingShot && _ticksSinceBallReleased < reactionTicks
+            var boosted = Incoming(goalkeeper) && isSavingShot;
+            if (boosted) response *= 2.4f;
+            var desiredVelocity = !boosted && isSavingShot && _ticksSinceBallReleased < reactionTicks
                 ? Vector2.Zero
                 : SafeNormalize(target - goalkeeper.Position, goalkeeper.Facing.ToUnitVector())
-                    * Tuning.GoalkeeperMaxSpeedPerTick;
+                    * Tuning.GoalkeeperMaxSpeedPerTick * (boosted ? 1.8f : 1f);
             goalkeeper.Velocity = Approach(goalkeeper.Velocity, desiredVelocity, response);
 
-            if (Vector2.DistanceSquared(goalkeeper.Position, target) <= goalkeeper.Velocity.LengthSquared())
+            var step = goalkeeper.Velocity * MovementScale(goalkeeper);
+            if (Vector2.DistanceSquared(goalkeeper.Position, target) <= step.LengthSquared())
             {
                 goalkeeper.Position = target;
                 goalkeeper.Velocity = Vector2.Zero;
             }
             else
             {
-                goalkeeper.Position += goalkeeper.Velocity;
+                goalkeeper.Position += step;
             }
 
             var toBall = State.Ball.Position - goalkeeper.Position;
@@ -942,7 +1082,7 @@ public sealed class MatchEngine
         }
 
         // A person's goalkeeper waits for the person.
-        if (goalkeeper.Team == UserControlledTeam
+        if (HumanTeam(goalkeeper.Team)
             || _goalkeeperPossessionTicks < Tuning.GoalkeeperAiDistributionDelayTicks)
         {
             return false;
@@ -1008,6 +1148,18 @@ public sealed class MatchEngine
             return;
         }
 
+        if (player.Id == _dribbler && State.Tick - _dodgeStart is > 0 and <= 12)
+        {
+            var shift = _sideStep * (.15f * MathF.Sin(MathF.PI * (State.Tick - _dodgeStart) / 13f));
+            var next = State.Ball.Position + shift;
+            if (Math.Abs(next.X) < State.Field.Right && Math.Abs(next.Y) < State.Field.Bottom)
+            {
+                var old = player.Position;
+                player.Position += shift;
+                ResolvePlayerBounds(player);
+                State.Ball.Position += player.Position - old;
+            }
+        }
         MoveControlledBall(player);
         AlignControlledBallToFacing(player);
         SettleControlledBallWhenStationary(player);
@@ -1220,6 +1372,129 @@ public sealed class MatchEngine
         _lastDribbleTurn01 = 0f;
     }
 
+    private int dodgeDuration = 180;
+    private const int DribbleTicks = 180;
+    private const int DribbleRechargeTicks = 360;
+    private long _dribbleStart = -DribbleRechargeTicks;
+    private long _dodgeStart = -100;
+    private int? _dribbler;
+    private Vector2 _sideStep;
+    public sealed class Powers
+    {
+        public bool Help = true;
+        // Each row replaces one action. 0 is the original, 1 through 3 are alternatives.
+        public readonly int[] Equipped = new int[5];
+        public readonly bool[] Owned = new bool[15];
+        // Each leaf is one owned power. A split restores the two original branches.
+        public sealed record Mix(int Members, int Rows, Mix? Left = null, Mix? Right = null)
+        {
+            public bool Includes(int id) => (Members & (1 << id)) != 0;
+            public bool Uses(int row) => (Rows & (1 << row)) != 0;
+        }
+
+        private readonly List<Mix> mixes = new();
+        public IReadOnlyList<Mix> Mixes => mixes;
+        public int MixNumber(int id) => mixes.FindIndex(m => m.Includes(id)) + 1;
+        public Mix Group(int id) => mixes.Find(m => m.Includes(id)) ?? new Mix(1 << id, 1 << (id / 3));
+        public bool InMixWithRow(int id, int row) => mixes.Exists(m => m.Includes(id) && m.Uses(row));
+
+        // Two separate mixes can share a button. Pressing it activates both, but only
+        // explicitly combining those mixes links all their remaining buttons.
+        public int Actions(int row)
+        {
+            int rows = 1 << row;
+            foreach (var mix in mixes)
+            {
+                if (mix.Uses(row)) rows |= mix.Rows;
+            }
+            return rows;
+        }
+
+        public bool Linked(int row) => mixes.Exists(m => m.Uses(row));
+        public bool Has(int id) => Linked(id / 3) ? MixNumber(id) != 0 : Equipped[id / 3] == id % 3 + 1;
+
+        public bool Combine(int first, int second)
+        {
+            if ((uint)first >= Owned.Length || (uint)second >= Owned.Length ||
+                !Owned[first] || !Owned[second]) return false;
+            var a = Group(first);
+            var b = Group(second);
+            if ((a.Members & b.Members) != 0) return false;
+            int index = mixes.FindIndex(m => m.Includes(first) || m.Includes(second));
+            mixes.Remove(a);
+            mixes.Remove(b);
+            mixes.Insert(index < 0 ? mixes.Count : index, new Mix(a.Members | b.Members, a.Rows | b.Rows, a, b));
+            return true;
+        }
+
+        public void Split(int id)
+        {
+            int index = MixNumber(id) - 1;
+            if (index < 0) return;
+            var mix = mixes[index];
+            mixes.RemoveAt(index);
+            if (mix.Right?.Left != null) mixes.Insert(index, mix.Right);
+            if (mix.Left?.Left != null) mixes.Insert(index, mix.Left);
+        }
+
+        public int DashCooldown => Has(2) ? 120 : 240;
+        public bool CornerShot => Has(5);
+        public int SaveCooldown => Has(8) ? 150 : SaveRechargeTicks;
+        public float DribbleSpeed => Has(11) ? 1.25f : 1f;
+        public bool FuelTackle => Has(14);
+        public int DashDuration => Has(1) ? 96 : 48;
+        public float DashSpeed => Has(0) ? 2.1f : 1.55f;
+        public float ShotSpeed => Has(3) ? 2f : 1.55f;
+        public int ShotCooldown => Has(4) ? 150 : 360;
+        public int SaveDuration => Has(7) ? 210 : 120;
+        public float CatchBonus => Has(6) ? 1.75f : 1.05f;
+        public int DodgeDuration => Has(9) ? 270 : DribbleTicks;
+        public int DodgeCooldown => Has(10) ? 240 : DribbleRechargeTicks;
+        public float Reach => Has(12) ? 1.35f : 1f;
+        public int TackleCooldown => Has(13) ? 150 : 300;
+        public long Dribble = -DribbleRechargeTicks, Save = -1000, SaveChargeStart = -1000, Catch = -1000, Tackle = -300;
+        public int Sprint, Fire;
+        public bool Cancelled;
+        public Vector2 Origin;
+    }
+    public Powers Blue { get; } = new();
+    public Powers Red { get; } = new();
+    Powers Kit(PlayerState p) => p.Team == TeamSide.Home ? Blue : Red;
+    public PlayerState RedPlayer => State.Players.Single(p => p.Id == RedId);
+    public float DribbleMeter(Powers kit) => Math.Clamp((State.Tick - kit.Dribble) / (float)kit.DodgeCooldown, 0f, 1f);
+    public float DribbleCharge => DribbleMeter(Blue);
+    public int? Dribbler => State.Tick - _dribbleStart < dodgeDuration ? _dribbler : null;
+    public void ActivateDribble(bool red = false)
+    {
+        var player = red ? RedPlayer : State.ActivePlayer;
+        if (DribbleMeter(Kit(player)) < 1 || !MaySprint(player) || State.Ball.PossessorId != player.Id ||
+           State.Ball.ControlKind != BallControlKind.Feet) return;
+        dodgeDuration = Kit(player).DodgeDuration;
+        _dribbler = player.Id;
+        _dodgeStart = -100;
+        Kit(player).Dribble = _dribbleStart = State.Tick;
+    }
+
+    private bool Dodge(PlayerState carrier, PlayerState opponent)
+    {
+        if (carrier.Id != _dribbler || State.Tick - _dribbleStart > dodgeDuration ||
+            opponent.Team == carrier.Team) return false;
+        if (State.Tick - _dodgeStart >= 24)
+        {
+            var facing = carrier.Facing.ToUnitVector();
+            var side = new Vector2(-facing.Y, facing.X);
+            if (Vector2.Dot(side, opponent.Position - carrier.Position) > 0) side = -side;
+            bool Room(Vector2 v)
+            {
+                var spot = State.Ball.Position + 1.3f * v;
+                return Math.Abs(spot.X) < State.Field.Right - .4f && Math.Abs(spot.Y) < State.Field.Bottom - .4f;
+            }
+            _sideStep = Room(side) ? side : Room(-side) ? -side : Vector2.Zero;
+            _dodgeStart = State.Tick;
+        }
+        return true;
+    }
+
     private void TryPassiveRepossession(PlayerState possessor)
     {
         if (_newPossessionProtectionTicks > 0)
@@ -1246,6 +1521,7 @@ public sealed class MatchEngine
             return;
         }
 
+        if (Dodge(possessor, challenger)) return;
         var score = ComputePassiveContestScore(possessor, challenger);
         if (score >= Tuning.PassiveContestCleanWinMargin)
         {
@@ -1293,6 +1569,29 @@ public sealed class MatchEngine
             - Tuning.PassiveContestPossessorAdvantage;
     }
 
+    PlayerState? _tackler;
+    public long LastTackle => Blue.Tackle;
+    public Vector2 TackleOrigin => Blue.Origin;
+    public float TackleMeter(Powers kit) => Math.Clamp((State.Tick - kit.Tackle) / (float)kit.TackleCooldown, 0f, 1f);
+    public float TackleCharge => TackleMeter(Blue);
+    public Vector2 TackleRadii { get; set; } = new(5, 5);
+    public bool CanTackle(PlayerState defender) => TackleMeter(Kit(defender)) == 1 && !State.IsMatchOver
+        && _restartWallTicks == 0 && UserControlledTeam != null && MaySprint(defender)
+        && State.Ball.ControlKind == BallControlKind.Feet
+        && State.Players.Any(p => p.Id == State.Ball.PossessorId && p.HasPossession && !p.IsGoalkeeper && p.Team != defender.Team);
+    public bool CanSuperTackle => CanTackle(State.ActivePlayer);
+    public bool InRange(PlayerState defender, int id)
+    {
+        var delta = State.Players.Single(p => p.Id == id).Position - defender.Position;
+        return (delta / (TackleRadii * Kit(defender).Reach)).LengthSquared() <= 1f;
+    }
+    public bool InTackleRange(int id) => InRange(State.ActivePlayer, id);
+    public void RequestTackle(bool red = false)
+    {
+        var defender = red ? RedPlayer : State.ActivePlayer;
+        if (CanTackle(defender)) _tackler = defender;
+    }
+
     private void KnockBallLoose(PlayerState possessor, PlayerState challenger)
     {
         var direction = SafeNormalize(State.Ball.Position - challenger.Position, possessor.Facing.ToUnitVector());
@@ -1322,10 +1621,37 @@ public sealed class MatchEngine
         }
     }
 
-    private void PassBall(PlayerState player)
+    private int? keyboardShooter;
+    public void RequestKeyboardShot(bool red)
+    {
+        keyboardShooter = red ? RedId : State.ActivePlayerId;
+    }
+
+    private PlayerState? _quickPass;
+
+    public PlayerState? PassGuide
+    {
+        get
+        {
+            var player = RedId is int red && State.Ball.PossessorId == red ? State.Players.Single(p => p.Id == red) : State.ActivePlayer;
+            if (State.IsBallOutOfPlay || !HumanTeam(player.Team) || (player.IsGoalkeeper && !Duel)
+                || !player.HasPossession || State.Ball.PossessorId != player.Id || _spotKickTakerId != null
+                || player.ActionCharge01 > 0)
+                return null;
+
+            return FindPassTarget(player, player.Facing.ToUnitVector());
+        }
+    }
+
+    public void RequestQuickPass(bool red = false)
+    {
+        if (PassGuide is { } target && (target.Team == TeamSide.Away) == red) _quickPass = target;
+    }
+
+    private void PassBall(PlayerState player, PlayerState? selected = null)
     {
         var facing = player.Facing.ToUnitVector();
-        var target = FindPassTarget(player, facing);
+        var target = selected ?? FindPassTarget(player, facing);
         var direction = target is null
             ? facing
             : Vector2.Normalize(target.Position - player.Position);
@@ -1339,7 +1665,9 @@ public sealed class MatchEngine
             TransferUserControlToOutfielder(target);
         }
 
-        ReleaseBall(player, direction, Tuning.PassSpeedPerTick, lift, Tuning.PassCollectionCooldownTicks, enableAftertouch: false);
+        var passSpeed = Tuning.PassSpeedPerTick * (IsExchange(player, target) ? .85f : 1f);
+        ReleaseBall(player, direction, passSpeed, lift, Tuning.PassCollectionCooldownTicks, enableAftertouch: false,
+            preserveDirectionAgainstRunnerCarry: HumanTeam(player.Team) && target is not null);
         State.AddFeedback(
             GameplayFeedbackType.PassContact,
             player,
@@ -1347,17 +1675,39 @@ public sealed class MatchEngine
             direction,
             0.62f);
         _passReceiverId = target?.Id;
+        _passTurnRemaining = HumanTeam(player.Team) && !player.IsGoalkeeper
+            ? MathF.PI / 15f : 0f;
         player.ActionCharge01 = 0f;
         player.KickAnimation01 = 1f;
         player.Velocity = Vector2.Zero;
     }
 
+    public int BoostShooter { get => Blue.Fire; set => Blue.Fire = value; }
+    public int Sprinter { get => Blue.Sprint; set => Blue.Sprint = value; }
+    public bool CanSprint => MaySprint(State.ActivePlayer);
+    public bool MaySprint(PlayerState p) => !State.IsBallOutOfPlay && !p.IsGoalkeeper && !p.IsSliding
+        && !p.IsRecoveringFromSlide
+        // The receiver ID survives until the next tick, but the ball may already be at their feet.
+        && (p.Id != _passReceiverId || p.HasPossession)
+        && !(_restartWallTicks > 0 && p.HasPossession);
     private void KickBall(PlayerState player)
     {
         var facing = player.Facing.ToUnitVector();
         var direction = ResolveShotDirection(player, facing);
         var power01 = Math.Clamp(Tuning.ImmediateKickPower01, 0f, 1f);
         var speed = Lerp(Tuning.MinKickSpeedPerTick, Tuning.MaxKickSpeedPerTick, power01);
+        var kit = Kit(player);
+        if (kit.Fire == player.Id)
+        {
+            speed *= kit.ShotSpeed;
+            if (kit.CornerShot)
+            {
+                var goalX = player.Team == TeamSide.Home ? State.Field.Right : State.Field.Left;
+                var side = MathF.Abs(facing.Y) > 0.1f ? MathF.Sign(facing.Y) : player.Position.Y < -0.001f ? 1 : -1;
+                var corner = new Vector2(goalX, side * (State.Field.GoalWidth / 2f - 0.25f));
+                direction = SafeNormalize(corner - player.Position, direction);
+            }
+        }
         var lift01 = Math.Clamp((power01 - Tuning.KickLiftStartsAtPower) / (1f - Tuning.KickLiftStartsAtPower), 0f, 1f);
         var lift = Lerp(Tuning.MinKickLiftPerTick, Tuning.MaxKickLiftPerTick, lift01);
 
@@ -1517,8 +1867,35 @@ public sealed class MatchEngine
         return SafeNormalize(new Vector2(goalX, targetY) - player.Position, facing);
     }
 
+    private void GuidePass()
+    {
+        if (_passTurnRemaining <= 0f || _passReceiverId is not int id)
+            return;
+
+        var receiver = State.Players.Single(p => p.Id == id);
+        var offset = receiver.Position - State.Ball.Position;
+        var velocity = State.Ball.Velocity;
+        var speed = velocity.Length();
+        // Stop helping if the ball passes the player or is knocked away.
+        if (speed < 0.01f || Vector2.Dot(velocity, offset) <= 0f || receiver.IsSliding)
+        {
+            _passTurnRemaining = 0f;
+            return;
+        }
+
+        // Ease toward the moving receiver by at most 1.5 degrees per tick, 12 total.
+        var cross = velocity.X * offset.Y - velocity.Y * offset.X;
+        var error = MathF.Atan2(cross, Vector2.Dot(velocity, offset));
+        var limit = MathF.Min(MathF.PI / 120f, _passTurnRemaining);
+        var turn = Math.Clamp(error * 0.25f, -limit, limit);
+        _passTurnRemaining -= MathF.Abs(turn);
+        var sideways = new Vector2(-velocity.Y, velocity.X);
+        State.Ball.Velocity = velocity * MathF.Cos(turn) + sideways * MathF.Sin(turn);
+    }
+
     private void MoveLooseBall()
     {
+        GuidePass();
         if (MathF.Abs(State.Ball.CurveSpinZ) > 0.0001f && State.Ball.Velocity.LengthSquared() > 0.0001f)
         {
             var forward = Vector2.Normalize(State.Ball.Velocity);
@@ -1569,6 +1946,32 @@ public sealed class MatchEngine
         }
     }
 
+    private const int SaveRechargeTicks = 240;
+    public void RechargePowers(bool red)
+    {
+        var kit = red ? Red : Blue;
+        kit.SaveChargeStart = State.Tick - SaveRechargeTicks;
+        kit.Dribble = State.Tick - DribbleRechargeTicks;
+        kit.Tackle = State.Tick - 300;
+    }
+    public float SaveMeter(Powers kit) => Math.Clamp((State.Tick - kit.SaveChargeStart) / (float)kit.SaveCooldown, 0f, 1f);
+    public float SaveCharge => SaveMeter(Blue);
+    public long SaveStarted => Blue.Save;
+    public long SuperCatchTick => Blue.Catch;
+    public bool SaveActive => Saving(Blue);
+    public bool Saving(Powers kit) => !kit.Cancelled && State.Tick - kit.Save < kit.SaveDuration && kit.Catch < kit.Save && !State.IsBallOutOfPlay;
+    public void ActivateSave(bool red = false)
+    {
+        var kit = red ? Red : Blue;
+        if (SaveMeter(kit) >= 1 && !State.IsBallOutOfPlay && !State.IsMatchOver && State.Ball.ControlKind != BallControlKind.GoalkeeperHands)
+        {
+            kit.Cancelled = false;
+            kit.Save = kit.SaveChargeStart = State.Tick;
+        }
+    }
+    private bool Incoming(PlayerState keeper) => Saving(Kit(keeper)) && !State.Ball.IsPossessed
+        && (keeper.Team == TeamSide.Home ? State.Ball.Velocity.X < 0 : State.Ball.Velocity.X > 0)
+        && State.LastTouchTeam != keeper.Team;
     private bool TryGoalkeeperCatch(Vector2 previousBallPosition)
     {
         // A ball at an outfielder's feet can be smothered by the opposing goalkeeper;
@@ -1609,6 +2012,7 @@ public sealed class MatchEngine
                 catchDistance = MathF.Max(catchDistance, goalkeeper.Radius);
             }
 
+            if (Incoming(goalkeeper)) catchDistance += Kit(goalkeeper).CatchBonus;
             if (Vector2.DistanceSquared(goalkeeper.Position, catchPoint) > catchDistance * catchDistance)
             {
                 continue;
@@ -1627,6 +2031,7 @@ public sealed class MatchEngine
                 return true;
             }
 
+            if (Incoming(goalkeeper)) Kit(goalkeeper).Catch = State.Tick;
             BeginGoalkeeperHandsPossession(goalkeeper);
             return true;
         }
@@ -1867,6 +2272,7 @@ public sealed class MatchEngine
             var toPossessor = possessor.Position - slider.Position;
             if (toPossessor.Length() <= hitDistance && Vector2.Dot(SafeNormalize(toPossessor, slideDirection), slideDirection) > 0.1f)
             {
+                if (Dodge(possessor, slider)) return;
                 if (slider.Team != possessor.Team && State.SlideFoul.IsFoul(
                         slideDirection,
                         slider.Position,
@@ -1897,6 +2303,7 @@ public sealed class MatchEngine
             return;
         }
 
+        _passTurnRemaining = 0f;
         _restartNotToScoreUntouched = false;
         State.Ball.Velocity = slideDirection * Tuning.SlideLooseBallDeflectSpeedPerTick;
         State.LastTouchTeam = slider.Team;
@@ -1904,12 +2311,13 @@ public sealed class MatchEngine
     }
 
     // A foul gives a direct free kick where it happened, a penalty inside the penalty area, and a 10 m kick
-    // from a team's sixth of the half. There are no cards and no advantage, by decision.
+    // from a team's sixth of the half. A foul from behind is also booked (Cards.cs). There is no advantage, by decision.
     // ponytail: contact away from the ball is never a foul; add it if playtesting asks for it.
     private void AwardFreeKick(PlayerState fouled, PlayerState fouler)
     {
         fouler.SlideTicksRemaining = 0;
         fouler.Velocity = Vector2.Zero;
+        Book(fouler);
         var fouls = fouler.Team == TeamSide.Home ? ++State.HomeFouls : ++State.AwayFouls;
         var field = State.Field;
         var towardsGoal = FacingForTeam(fouled.Team).ToUnitVector();
@@ -2114,7 +2522,7 @@ public sealed class MatchEngine
 
     private float DefensiveControlScore(PlayerState player, Vector2 threatPosition)
     {
-        var wrongSideDistance = UserControlledTeam == TeamSide.Home
+        var wrongSideDistance = player.Team == TeamSide.Home
             ? MathF.Max(0f, player.Position.X - threatPosition.X)
             : MathF.Max(0f, threatPosition.X - player.Position.X);
         return Vector2.Distance(player.Position, threatPosition)
@@ -2430,6 +2838,9 @@ public sealed class MatchEngine
 
         _restartWallTicks = 0;
         _spotKickTakerId = null;
+        Blue.Cancelled = Red.Cancelled = true;
+        Red.Sprint = Red.Fire = 0;
+        BoostShooter = Sprinter = 0;
         _restartNotToScoreUntouched = false;
         _goalkeeperBarredTeam = null;
         State.IsBallOutOfPlay = true;
@@ -2491,7 +2902,7 @@ public sealed class MatchEngine
         // Every team-mate is behind the centre line; PassBall sends the first tap to the nearest of them.
         // Whose taker he is was settled just above: on a team people play, one of them always has him.
         var forward = FacingForTeam(kickoffTeam);
-        var facing = State.UserOf(player.Id) is not null
+        var facing = State.UserOf(player.Id) is not null || (Duel && kickoffTeam != UserControlledTeam)
             ? forward
             : FacingForTeam(kickoffTeam == TeamSide.Home ? TeamSide.Away : TeamSide.Home);
         player.Position = -facing.ToUnitVector() * Tuning.DribbleLeadDistance;

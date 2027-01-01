@@ -15,7 +15,8 @@ game.Run();
 sealed partial class Neon: Game
 {
     readonly GraphicsDeviceManager graphics;
-    public static void RunChecks(){PadChecks();new Session().Checks();new Session().ShopChecks();new Session().StationChecks();new Session().CombineChecks();new Session().SkillChecks();new Session().CardChecks();DisplayChecks();ExitChecks();RestChecks();SleepChecks();new TitleFlag(false).Check();new TitleFlag(true).Check();}
+    static bool checking;
+    public static void RunChecks(){checking=true;PadChecks();new Session().Checks();new Session().ShopChecks();new Session().StationChecks();new Session().CombineChecks();new Session().SkillChecks();new Session().CardChecks();DisplayChecks();ExitChecks();RestChecks();SleepChecks();new TitleFlag(false).Check();new TitleFlag(true).Check();}
     readonly Session session=new();
     private sealed partial class Session
     {
@@ -72,6 +73,8 @@ sealed partial class Neon: Game
         retry=0;
         if(!practice)goals=saves=misses=0;
         engine=practice?MatchEngine.Practice():MatchEngine.CreateDefault(seed:7,startWithKickoff:true);
+        // The checks were written when a match opened live; they start after the opening kickoff's wait.
+        while(checking && engine.State.IsBallOutOfPlay)engine.StepTick(default(PlayerInput));
         ai=ComputerPlayerController.CreateDefault(engine.CurrentSnapshot);
         redSprint=redShotAt=redArmedAt=helpUntil=redHelpUntil=-1000;
         redArmed=0;redLast=default;
@@ -245,7 +248,7 @@ sealed partial class Neon: Game
         }
         buffer.Capture(before.FromScreen(new PlayerInput(move,armed!=0||(!suppressAction&&keys.IsKeyDown(Keys.M)))));
         if(engine.IsPractice)engine.Step(dt,buffer);
-        else engine.Step(dt,buffer,ai,redBuffer);
+        else engine.Step(dt,buffer,ai,redBuffer:redBuffer);
         var s=engine.CurrentSnapshot.AsSeen();
         if(!engine.IsPractice)MoveRef(s,dt);
         remaining-=dt;

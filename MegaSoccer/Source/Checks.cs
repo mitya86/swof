@@ -61,8 +61,9 @@ sealed partial class Neon
         PlayFrame(default,1f/60,true,false,new GamePadState(default(Microsoft.Xna.Framework.Vector2),default,0,0,Buttons.X));
         Expect(engine.IsPractice && armed==0 && engine.State.ActivePlayer.HasPossession,"X opens practice without shooting");
         Reset();screen=0;last=default;PadConnected=false;
+        var held=engine.State.Tick;
         Frame();
-        Expect(screen==0 && engine.State.Tick==0,"cover holds kickoff");
+        Expect(screen==0 && engine.State.Tick==held,"cover holds kickoff");
         PlayFrame(default,1f/60,true,true);
         Expect(screen<0,"click opens game");
         PlayFrame(default,1f/60,true,true);
@@ -408,8 +409,10 @@ sealed partial class Neon
         Expect(engine.SaveCharge<1,"meter not full just before four seconds");
         Frame();
         Expect(engine.SaveCharge==1,"meter full at four seconds");
+        // The kickoff nobody took goes to Red at this same tick, and a save cannot start while the ball is out.
+        for(int i=0;i<400 && engine.State.IsBallOutOfPlay;i++)Frame();
         Frame(Keys.C);
-        Expect(engine.SaveStarted==start+240 && engine.SaveActive,"second Super Save after four seconds");
+        Expect(engine.SaveStarted>=start+240 && engine.SaveActive,"second Super Save after four seconds");
         Fresh();Frame(Keys.C);
         var state=engine.State;
         foreach(var p in state.Players)p.HasPossession=false;
@@ -452,9 +455,19 @@ sealed partial class Neon
             if(i%500==25)input.Add(Keys.C);
             Frame(input.ToArray());
         }
+        // A real session, without the checks' skip of the opening wait.
+        checking=false;var real=new Session();checking=true;
+        Expect(real.engine.State.Tick==0 && real.engine.State.IsBallOutOfPlay,"a real match opens waiting at the kickoff");
+        real.PlayFrame(new KeyboardState(Keys.Enter),1f/60,true);
+        int waited=0;
+        while(waited<400 && real.engine.State.IsBallOutOfPlay){real.PlayFrame(default,1f/60,true);waited++;}
+        Expect(waited>=real.engine.Tuning.RestartDelayTicks-2 && waited<=real.engine.Tuning.RestartDelayTicks+2 && real.engine.State.ActivePlayer.HasPossession,"opening kickoff waits three seconds");
+        int counted=0;
+        while(counted<400 && !real.engine.State.IsBallOutOfPlay){real.PlayFrame(default,1f/60,true);counted++;}
+        Expect(counted>=236 && counted<=244 && real.engine.State.LastEvent is {Type:MatchEventType.FourSeconds,Restart:RestartKind.Kickoff,Team:TeamSide.Away},"untaken kickoff goes to Red after four seconds");
         Expect(engine.State.IsMatchOver&&screen==2,"full match");
         Frame();Frame(Keys.Enter);
-        Expect(engine.State.Tick==1 && engine.SaveStarted<0 && sprintAt<0 && shotAt<0,"fresh match after full time");
+        Expect(engine.State.Tick<=engine.Tuning.RestartDelayTicks+2 && !engine.State.IsMatchOver && engine.SaveStarted<0 && sprintAt<0 && shotAt<0,"fresh match after full time");
     }
 }
 }

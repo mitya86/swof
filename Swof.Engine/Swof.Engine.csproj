@@ -6,4 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Mega Soccer's own checks call a few internal members. -->
+    <InternalsVisibleTo Include="Powers" />
+  </ItemGroup>
+
 </Project>
