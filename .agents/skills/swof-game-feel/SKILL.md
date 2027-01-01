@@ -10,13 +10,13 @@ Treat game feel as the complete perception-action loop, not a graphics polish la
 ## Start At The Acceptance Layer
 
 1. Run `bd prime`, preserve unrelated changes, and read [runtime-acceptance.md](references/runtime-acceptance.md).
-2. Reproduce the report in `Swof.Game`, the primary playable host. Use `Swof.Windows` only as reference/tuning tooling.
+2. Reproduce the report in Mega Soccer (`MegaSoccer/Source`, build and run as in `MegaSoccer/README.md`), the only host.
 3. Translate the user's words into an observable symptom without overruling them. "Pitch feels too small" may be camera scale; "defenders do nothing" may be control ownership and visibility; "too fast" may combine player speed, pass speed, camera, and decision cadence.
 4. Inspect the entire path: input polling and buffering, fixed-tick simulation, immutable snapshots, interpolation, camera, draw batching, feedback events, and persisted tuning.
 
 ## Preserve The Presentation Contract
 
-- Keep `MatchEngine.StepTick` authoritative at 60 Hz. Let `MatchEngine.Step(deltaSeconds, input)` accumulate host time. The engine does not cap frame deltas; each host must (`SwofGame.Update` does).
+- Keep `MatchEngine.StepTick` authoritative at 60 Hz. Let `MatchEngine.Step(deltaSeconds, input)` accumulate host time. The engine does not cap frame deltas; each host must.
 - Render `GetRenderSnapshot()` interpolation without mutating simulation state.
 - Keep world positions and camera transforms floating-point. Pixel art can be point-sampled while moving subpixel-smoothly.
 - Build or prepare shared render targets before the gameplay `SpriteBatch.Begin`; never nest `Begin` calls.
@@ -45,7 +45,7 @@ Preserve `Dry`, `Connected`, and `Arcade` modes for A/B comparison. Keep camera 
 
 ## Iterate In Measurable Slices
 
-Change the smallest set that can affect the reported sensation. Add deterministic assertions for mechanics, launch a captured-stderr smoke test for startup/rendering faults, then ask the user to play the exact scenario when the acceptance criterion is perceptual.
+Change the smallest set that can affect the reported sensation. Add deterministic assertions for mechanics, run Mega Soccer's checks (`tools/check.sh full`) for integration faults, then ask the user to play the exact scenario when the acceptance criterion is perceptual.
 
 Keep a subjective Beads issue open until hands-on confirmation. Report what automation proves separately from what only play can prove.
 

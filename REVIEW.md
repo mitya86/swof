@@ -16,16 +16,11 @@ Read the diff against each line that applies. Most rules here come from `CLAUDE.
 - A gameplay change: run `tools/check.sh matches` and `tools/check.sh matches 100 1 equal`, and say which seeds moved with `tools/check.sh diff main`.
 - A change meant not to alter play (refactor, rename, a cleanup): `tools/check.sh diff main` shows no difference.
 
-## `Swof.Game/`, `Swof.Engine/MatchFlow.cs`, `Swof.Engine/PauseMenu.cs`, `Swof.Engine/TouchControls.cs`
+## `MegaSoccer/Source/`
 
-- `tools/check.sh full` builds the host.
-- A visible change has a frame taken with `--capture` (and `--script` for anything reached by input) and the PNG was opened, not just written.
-- `Swof.Game/*.cs` also compiles into `Swof.Droid`; code that must differ on a phone asks `OperatingSystem.IsAndroid()`. Only CI builds Android.
-- `tools/check.sh diff main` shows no difference unless the change is meant to alter play.
-
-## `Swof.Windows/`
-
-- No new features in its renderer; it is kept for the tuning grid.
+- `tools/check.sh full` builds it and runs its checks (macOS only); CI does not.
+- New behaviour has a check in its `--checks` run.
+- Its engine additions in `Swof.Engine` follow the `Swof.Engine/` rules above; what does not yet is debt tracked in `bd`.
 
 ## The gates themselves (`Swof.Engine.Tests/`, `tools/`, `.github/workflows/`)
 

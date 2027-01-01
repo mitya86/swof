@@ -5,7 +5,7 @@
 Use the strongest evidence available for the claim:
 
 1. deterministic behavior scenarios for simulation and control invariants;
-2. build, format, and startup smoke checks for integration faults;
+2. build, format, and Mega Soccer's checks for integration faults;
 3. captured gameplay/video for motion and contact timing;
 4. real-device play for touch, haptics, scale, readability, and comfort;
 5. the user's hands-on judgment for “smooth,” “readable,” “connected,” and “fun.”
@@ -15,7 +15,7 @@ Passing a lower layer does not establish a higher-layer claim. Keep subjective w
 ## Known Contracts And Lessons
 
 - The real pitch is 40 m by 20 m. When it feels too small, investigate camera zoom, margins, framing, sprite scale, and movement tempo before changing law-scale dimensions.
-- MonoGame is the primary playable host. WPF is retained reference/tuning tooling.
+- Mega Soccer (`MegaSoccer/Source`, MonoGame) is the only host. Lessons below that name a renderer detail come from the removed `Swof.Game` host.
 - Presentation uses VSync-limited variable rendering over a deterministic fixed-tick engine through `MatchEngine.Step(deltaSeconds, input)` and `GetRenderSnapshot()`.
 - Cap large presentation deltas at 50 ms. Use frame-rate-independent camera damping and floating-point pitch transforms.
 - Excessive velocity lookahead and integer source-rectangle rounding produced visible jumps. Do not reintroduce them.
