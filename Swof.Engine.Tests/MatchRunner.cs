@@ -662,8 +662,9 @@ internal static class MatchRunner
             // The floor was 3 when players ran at 14 m/s. At 11 m/s the pace alone would give about 2.6; equal squads
             // score 2.5 and squads of unequal players 2.2 (their shots from 6 to 10 m score less; why is not known).
             // The floor was 2 before Mega Soccer's rules: plain running is 0.8 of top speed (top speed is the dash,
-            // which computers never use) and a restart waits three seconds. Mixed squads now score 1.5 from 6.2 shots;
-            // at full running pace they score 1.9 from 9.5, and the shorter wait alone changes little (1.7 from 6.1).
+            // which computers never use), the same for every player, and a restart waits three seconds. Mixed squads now
+            // score 1.5 from 6.2 shots. With each player's own top speed and a one-second wait the same engine scores
+            // 2.4 from 10.8, as it did before (2.4 from 10.9), so nothing else moved.
             ("1 to 9 goals a match", $"{goals:0.0}", goals is >= 1 and <= 9),
             // The floor was 15 while a computer's taker ran a restart in: over 100 matches half of all shots were his,
             // taken before anyone else touched the ball. Kicked as the rules say, equal squads shoot 13.3 times and

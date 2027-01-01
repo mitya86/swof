@@ -455,6 +455,16 @@ sealed partial class Neon
             if(i%500==25)input.Add(Keys.C);
             Frame(input.ToArray());
         }
+        // A real session, without the checks' skip of the opening wait.
+        checking=false;var real=new Session();checking=true;
+        Expect(real.engine.State.Tick==0 && real.engine.State.IsBallOutOfPlay,"a real match opens waiting at the kickoff");
+        real.PlayFrame(new KeyboardState(Keys.Enter),1f/60,true);
+        int waited=0;
+        while(waited<400 && real.engine.State.IsBallOutOfPlay){real.PlayFrame(default,1f/60,true);waited++;}
+        Expect(waited>=real.engine.Tuning.RestartDelayTicks-2 && waited<=real.engine.Tuning.RestartDelayTicks+2 && real.engine.State.ActivePlayer.HasPossession,"opening kickoff waits three seconds");
+        int counted=0;
+        while(counted<400 && !real.engine.State.IsBallOutOfPlay){real.PlayFrame(default,1f/60,true);counted++;}
+        Expect(counted>=236 && counted<=244 && real.engine.State.LastEvent is {Type:MatchEventType.FourSeconds,Restart:RestartKind.Kickoff,Team:TeamSide.Away},"untaken kickoff goes to Red after four seconds");
         Expect(engine.State.IsMatchOver&&screen==2,"full match");
         Frame();Frame(Keys.Enter);
         Expect(engine.State.Tick<=engine.Tuning.RestartDelayTicks+2 && !engine.State.IsMatchOver && engine.SaveStarted<0 && sprintAt<0 && shotAt<0,"fresh match after full time");

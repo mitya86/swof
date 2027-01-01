@@ -137,6 +137,9 @@ var tests = new (string Name, Action Test)[]
     ("a slide through the carrier's back is a foul and a free kick", SlideThroughCarriersBackIsFoul),
     ("a foul in the area is a penalty with everyone else behind the ball", FoulInAreaIsPenalty),
     ("the sixth foul of a half is a 10 m kick and the count starts again at half-time", SixthFoulOfHalfIsTenMetreKick),
+    ("a foul in the area is a penalty and a yellow card", FoulInAreaIsPenaltyAndBooking),
+    ("in a duel Red's goalkeeper waits for the person and is held to the four-second count", DuelGoalkeeperIsHeldToFourSeconds),
+    ("in a duel Red's person takes a kickoff facing forward and passes with a tap", DuelPersonTakesKickoff),
     ("a computer taker shoots a penalty and a 10 m kick in time", ComputerTakerShootsSpotKicksInTime),
     ("a computer taker shoots a free kick in range with an open line", ComputerTakerShootsFreeKickInRange),
     ("a computer taker passes a free kick out of range or blocked", ComputerTakerPassesFreeKickOutOfRangeOrBlocked),
@@ -4932,6 +4935,83 @@ static MatchEngine AwayFoulsHomeCarrierAt(Vector2 at, MatchEngine? engine = null
 
     Assert(state.LastEvent.Type == MatchEventType.Foul, $"The slide at {at} should be a foul, got {state.LastEvent.Type}.");
     return engine;
+}
+
+static void FoulInAreaIsPenaltyAndBooking()
+{
+    var engine = AwayFoulsHomeCarrierAt(new Vector2(14.8f, 0.5f));
+    var state = engine.State;
+    Assert(state.LastEvent is { Restart: RestartKind.Penalty, Team: TeamSide.Home }, $"Expected a penalty to Home, got {state.LastEvent.Restart}.");
+    Assert(engine.LastCard is { Team: TeamSide.Away, Red: false }, $"The foul should be a yellow card for Away, got {engine.LastCard}.");
+    var booked = state.Players.Single(player => player.Team == TeamSide.Away && player.ShirtNumber == engine.LastCard.Shirt && !player.IsGoalkeeper);
+    Assert(engine.OnYellow(booked.Id), "The fouler should be on a yellow card.");
+    Assert(state.Players.Count == 10, "A yellow card should send nobody off.");
+}
+
+static void DuelGoalkeeperIsHeldToFourSeconds()
+{
+    var engine = MatchEngine.CreateDefault();
+    engine.StartDuel();
+    var state = engine.State;
+    var goalkeeper = state.Players.Single(player => player.Team == TeamSide.Away && player.IsGoalkeeper);
+    ClearPossession(engine);
+    state.Ball.Position = goalkeeper.Position - new Vector2(0.5f, 0f);
+    state.Ball.Height = 0f;
+    engine.StepTick(PlayerInput.Empty);
+    Assert(state.Ball.PossessorId == goalkeeper.Id, "Test setup should result in an Away goalkeeper catch.");
+
+    // Without a duel a computer's goalkeeper releases after GoalkeeperAiDistributionDelayTicks.
+    StepMany(engine, PlayerInput.Empty, engine.Tuning.GoalkeeperUserDistributionTimeoutTicks - 1);
+    Assert(goalkeeper.HasPossession && !state.IsBallOutOfPlay, "Red's goalkeeper should wait for Red's person for four seconds.");
+    engine.StepTick(PlayerInput.Empty);
+    Assert(
+        state.LastEvent is { Type: MatchEventType.FourSeconds, Restart: RestartKind.IndirectFreeKick, Team: TeamSide.Home },
+        $"Holding it longer should give Home an indirect free kick, got {state.LastEvent}.");
+}
+
+static void DuelPersonTakesKickoff()
+{
+    var engine = MatchEngine.CreateDefault(startWithKickoff: true);
+    var computers = ComputerPlayerController.CreateDefault(engine.CurrentSnapshot);
+    var state = engine.State;
+    engine.StartDuel();
+    var blue = new PlayerInputBuffer();
+    var red = new PlayerInputBuffer();
+    void Tick(bool redButton = false)
+    {
+        blue.Capture(PlayerInput.Empty);
+        red.Capture(new PlayerInput(Vector2.Zero, redButton));
+        engine.Step(engine.Tuning.TickSeconds, blue, computers, redBuffer: red);
+    }
+
+    // Home leaves its kickoff untaken, so it goes to Away, whose taker is then Red's person.
+    for (var tick = 0; tick < 1200 && state.LastEvent is not { Restart: RestartKind.Kickoff, Team: TeamSide.Away }; tick++)
+    {
+        Tick();
+    }
+
+    for (var tick = 0; tick < 1200 && state.IsBallOutOfPlay; tick++)
+    {
+        Tick();
+    }
+
+    var taker = state.Players.Single(player => player.HasPossession);
+    Assert(taker.Team == TeamSide.Away && engine.RedId == taker.Id, $"Red's person should have the Away kickoff taker, has {engine.RedId} and the taker is {taker.Id}.");
+    Assert(taker.Facing == Azimuth.West, $"A person's taker faces forward, got {taker.Facing}.");
+    Assert(
+        !state.Players.Any(player => player.Team == TeamSide.Home && IsInsideCentreCircle(engine, player)),
+        "Home should wait outside the centre circle.");
+
+    Tick(redButton: true);
+    Tick(redButton: true);
+    for (var tick = 0; tick < 90 && (state.Ball.PossessorId is null || state.Ball.PossessorId == taker.Id); tick++)
+    {
+        Tick();
+    }
+
+    var receiver = state.Players.Single(player => player.HasPossession);
+    Assert(receiver.Team == TeamSide.Away && receiver.Id != taker.Id, $"A tap should pass to a team-mate, the ball is with {receiver.Id}.");
+    Assert(engine.RedId == receiver.Id, "Red's person should have the receiver.");
 }
 
 static void FoulInAreaIsPenalty()
