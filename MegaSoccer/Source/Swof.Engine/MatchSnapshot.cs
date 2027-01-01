@@ -26,8 +26,14 @@ public sealed record MatchSnapshot(
     /// <summary>The foul rule for slides that the engine applies.</summary>
     public SlideFoulRule SlideFoul { get; init; } = SlideFoulRule.Off;
 
-    /// <summary>The player standing over a kickoff, kick-in, corner or free kick that has not been kicked yet.</summary>
+    /// <summary>The player each person has, in the order the people joined.</summary>
+    public IReadOnlyList<int> UserPlayerIds { get; init; } = [];
+
+    /// <summary>The player standing over a restart that has not been kicked yet.</summary>
     public int? RestartTakerId { get; init; }
+
+    /// <summary>Which restart <see cref="RestartTakerId"/> is standing over.</summary>
+    public RestartKind UntakenRestart { get; init; }
 
     /// <summary>Teams change ends at half-time, so the second half is seen from the other side.</summary>
     public bool EndsChanged => Period % 2 == 0;
@@ -68,7 +74,9 @@ public sealed record MatchSnapshot(
             HomeFouls = state.HomeFouls,
             AwayFouls = state.AwayFouls,
             SlideFoul = state.SlideFoul,
-            RestartTakerId = state.RestartTakerId
+            UserPlayerIds = [.. state.UserPlayerIds],
+            RestartTakerId = state.RestartTakerId,
+            UntakenRestart = state.UntakenRestart
         };
     }
 

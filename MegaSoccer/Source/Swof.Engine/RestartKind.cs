@@ -9,5 +9,8 @@ public enum RestartKind
     Corner,
     FreeKick,
     Penalty,
-    TenMetreKick
+    TenMetreKick,
+
+    /// <summary>A free kick that may not be shot: another player has to touch the ball before a goal counts.</summary>
+    IndirectFreeKick
 }

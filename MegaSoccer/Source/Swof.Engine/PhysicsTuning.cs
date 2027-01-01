@@ -57,7 +57,7 @@ public sealed record PhysicsTuning
     public float GoalkeeperHeldBallForwardOffset { get; init; } = 0.35f;
     /// <summary>Delay before a computer-controlled goalkeeper distributes the ball.</summary>
     public int GoalkeeperAiDistributionDelayTicks { get; init; } = 45;
-    /// <summary>Safety timeout before a user-controlled goalkeeper auto-distributes.</summary>
+    /// <summary>The four-second count: a goalkeeper still holding the ball after this gives away an indirect free kick.</summary>
     public int GoalkeeperUserDistributionTimeoutTicks { get; init; } = 240;
     /// <summary>Playing time per half on the stopped clock. A match is two halves.</summary>
     public float HalfLengthSeconds { get; init; } = 180f;
@@ -65,7 +65,8 @@ public sealed record PhysicsTuning
     public int RestartDelayTicks { get; init; } = 180;
     /// <summary>
     /// Ticks the other team is kept out of the centre circle at a kickoff, unless the taker plays the ball
-    /// or carries it out first (0 turns it off). Four seconds, like the count on a futsal restart.
+    /// first (0 turns it off). A taker who lets them run out loses the kickoff to the other team. Four seconds,
+    /// like the count on a futsal restart.
     /// </summary>
     public int KickoffProtectionTicks { get; init; } = 240;
     /// <summary>Distance opponents are kept from a kick-in, corner or free kick (5 m in the futsal laws).</summary>

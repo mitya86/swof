@@ -9,5 +9,8 @@ public enum MatchEventType
     Foul,
     FourSeconds,
     HalfTime,
-    FullTime
+    FullTime,
+
+    /// <summary>A goalkeeper played the ball again from a team-mate before an opponent had touched it.</summary>
+    GoalkeeperBackPass
 }
