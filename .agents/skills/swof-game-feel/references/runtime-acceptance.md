@@ -15,7 +15,7 @@ Passing a lower layer does not establish a higher-layer claim. Keep subjective w
 ## Known Contracts And Lessons
 
 - The real pitch is 40 m by 20 m. When it feels too small, investigate camera zoom, margins, framing, sprite scale, and movement tempo before changing law-scale dimensions.
-- MonoGame is the primary playable host. WPF is retained reference/tuning tooling.
+- Mega Soccer (`MegaSoccer/Source`, MonoGame) is the only host. Lessons below that name a renderer detail come from the removed `Swof.Game` host.
 - Presentation uses VSync-limited variable rendering over a deterministic fixed-tick engine through `MatchEngine.Step(deltaSeconds, input)` and `GetRenderSnapshot()`.
 - Cap large presentation deltas at 50 ms. Use frame-rate-independent camera damping and floating-point pitch transforms.
 - Excessive velocity lookahead and integer source-rectangle rounding produced visible jumps. Do not reintroduce them.
