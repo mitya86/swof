@@ -45,7 +45,11 @@ public sealed class MatchState
     public RestartKind UntakenRestart { get; set; }
 
     public FieldDimensions Field { get; }
-    public IReadOnlyList<PlayerState> Players { get; }
+    public IReadOnlyList<PlayerState> Players { get; private set; }
+    internal void ReplacePlayer(PlayerState substitute)
+    {
+        Players = Players.Select(p => p.Id == substitute.Id ? substitute : p).ToArray();
+    }
     public IReadOnlyList<OfficialState> Officials { get; }
     public BallState Ball { get; }
 

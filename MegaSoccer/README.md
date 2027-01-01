@@ -1,6 +1,6 @@
 # Mega Soccer
 
-Use [Source](Source/) for new changes. It starts from Mega Soccer 47 and includes its own engine, art, controller support and checks. The original SWOF solution remains separate.
+Use [Source](Source/) for new changes. It starts from Mega Soccer 47 and includes its own art, controller support and checks. Its match engine is the repository's `Swof.Engine`, which holds Mega Soccer's powers, moves and cards; `tools/check.sh full` builds the game and runs its checks.
 
 The Archive folder beside Source holds the original game folders, artwork, drawing boards, videos, experiments and builds. Git ignores it, so it exists only on the original computer. Its Mega47 folder is the snapshot Source started from. Some archived scripts edit source files in place. They are historical tools and are unnecessary for building the game.
 

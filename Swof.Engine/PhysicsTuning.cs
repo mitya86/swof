@@ -62,7 +62,7 @@ public sealed record PhysicsTuning
     /// <summary>Playing time per half on the stopped clock. A match is two halves.</summary>
     public float HalfLengthSeconds { get; init; } = 180f;
     /// <summary>Pause between the ball leaving play and the awarded restart becoming live.</summary>
-    public int RestartDelayTicks { get; init; } = 60;
+    public int RestartDelayTicks { get; init; } = 180;
     /// <summary>
     /// Ticks the other team is kept out of the centre circle at a kickoff, unless the taker plays the ball
     /// first (0 turns it off). A taker who lets them run out loses the kickoff to the other team. Four seconds,
